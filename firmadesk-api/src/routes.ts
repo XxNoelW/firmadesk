@@ -2,6 +2,15 @@ import { bearerToken, createSession, publicUser, requireUser, type Role, type Us
 import { sha256Hex } from "./bytes.ts";
 import { empty, fail, json, MEMBER_CAP, MEMBERSHIP_CAP, OWNED_CAP, readJson } from "./http.ts";
 import { allocateCode, decryptCode, hyphenate, joinKeyOrNull, normalizeJoinCode } from "./join-code.ts";
+import {
+  attachHomeMoney,
+  createTransaction,
+  deleteTransaction,
+  getAnalytics,
+  getTransaction,
+  listTransactions,
+  patchTransaction,
+} from "./ledger.ts";
 import { passwordMatches, hashPassword } from "./password.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
 import { parseCompanyName, parseDisplayName, parseEmail, parseLanguage, parsePassword } from "./validate.ts";
@@ -405,6 +414,7 @@ async function getCompany(request: Request, env: Env, companyId: string): Promis
       const plain = await decryptCode(active.code_ciphertext, active.code_iv, key);
       home.join_code = { code: hyphenate(plain), role_on_join: active.role_on_join };
     }
+    await attachHomeMoney(env, companyId, home);
   }
   return json(200, { company: companyJson(ctx.company, ctx.membership.role, ctx.memberCount), home });
 }
@@ -691,6 +701,24 @@ const routes: Route[] = [
     re: /^\/api\/companies\/([^/]+)\/join-code\/rotate$/,
     handler: (req, env, m) => rotateJoinCode(req, env, m[1]!),
   },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/transactions$/, handler: (req, env, m) => listTransactions(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/transactions$/, handler: (req, env, m) => createTransaction(req, env, m[1]!) },
+  {
+    method: "GET",
+    re: /^\/api\/companies\/([^/]+)\/transactions\/([^/]+)$/,
+    handler: (req, env, m) => getTransaction(req, env, m[1]!, m[2]!),
+  },
+  {
+    method: "PATCH",
+    re: /^\/api\/companies\/([^/]+)\/transactions\/([^/]+)$/,
+    handler: (req, env, m) => patchTransaction(req, env, m[1]!, m[2]!),
+  },
+  {
+    method: "DELETE",
+    re: /^\/api\/companies\/([^/]+)\/transactions\/([^/]+)$/,
+    handler: (req, env, m) => deleteTransaction(req, env, m[1]!, m[2]!),
+  },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/analytics$/, handler: (req, env, m) => getAnalytics(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/members$/, handler: (req, env, m) => listMembers(req, env, m[1]!) },
   {
     method: "PATCH",

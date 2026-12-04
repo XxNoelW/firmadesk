@@ -1,4 +1,4 @@
-/* HUF formatting for later ledger screens. Phase 1 does not render money figures. */
+/* HUF formatting. Whole forints, real minus sign, Ft or HUF. */
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -12,5 +12,11 @@
     return sign + formatted + " " + unit;
   }
 
-  return { formatAmount: formatAmount };
+  function formatSigned(amount, lang) {
+    var n = Number(amount);
+    if (n > 0) return "+" + formatAmount(n, lang);
+    return formatAmount(n, lang);
+  }
+
+  return { formatAmount: formatAmount, formatSigned: formatSigned };
 });
