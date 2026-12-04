@@ -23,6 +23,10 @@
     moneyFrom: "",
     moneyTo: "",
     editingTx: null,
+    tasks: null,
+    taskFilter: "all",
+    editingTask: null,
+    doneOpen: false,
   };
   var navGen = 0;
 
@@ -150,7 +154,8 @@
       var sub = parts[2] || "";
       if (sub === "people") return { name: "people", id: parts[1] };
       if (sub === "money") return { name: "money", id: parts[1] };
-      if (sub === "tasks" || sub === "chat") return { name: "soon", id: parts[1], section: sub };
+      if (sub === "tasks") return { name: "tasks", id: parts[1] };
+      if (sub === "chat") return { name: "soon", id: parts[1], section: sub };
       if (!sub) return { name: "company", id: parts[1] };
     }
     return { name: state.user ? "home" : "signin" };
@@ -255,6 +260,16 @@
           state.flashKind = "error";
         }
       }
+      if (route.name === "tasks") {
+        try {
+          await loadTasks(route.id);
+          if (gen !== navGen) return;
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
     } else {
       state.company = null;
       state.home = null;
@@ -283,6 +298,13 @@
     state.ledger = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/transactions?" + ledgerQuery.toString());
   }
 
+  async function loadTasks(id) {
+    var listed = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/tasks");
+    state.tasks = listed.tasks || [];
+    var members = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/members");
+    state.members = members.members || [];
+  }
+
   function signedOut() {
     FirmaDeskAuth.clear();
     state.user = null;
@@ -298,6 +320,7 @@
     var route = state.route;
     var titles = {
       money: "app.moneyTitle",
+      tasks: "app.tasksTitle",
       signin: "app.signinTitle",
       signup: "app.signupTitle",
       home: "app.homeTitle",
@@ -374,10 +397,16 @@
   function renderShell(route) {
     var company = currentCompany();
     var canMoney = company && company.role !== "worker";
-    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "settings" ? "more" : "home";
+    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "tasks" ? "tasks" : route.name === "settings" ? "more" : "home";
     var homeHref = company ? "#/companies/" + encodeURIComponent(company.id) : "#/home";
     var peopleHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/people" : "#/home";
     var moneyHref = canMoney ? "#/companies/" + encodeURIComponent(company.id) + "/money" : "";
+    var tasksHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/tasks" : "";
+    var openCount = route.name === "tasks" && state.tasks ? state.tasks.filter(function (task) { return task.status !== "done"; }).length : 0;
+    var taskPill = openCount ? '<span class="pill">' + esc(String(openCount)) + "</span>" : "";
+    var tasksNav = company
+      ? '<a href="' + tasksHref + '"' + (route.name === "tasks" ? ' aria-current="page"' : "") + ">" + icon("i-tasks") + "<span>" + esc(t("tasks")) + "</span>" + taskPill + "</a>"
+      : "";
     var switchName = company ? company.name : t("noCompany");
     var switchMeta = company ? t("role." + company.role) + " · " + memberLabel(company.member_count) : t("pickCompany");
     var main = flashHtml();
@@ -385,8 +414,9 @@
     else if (route.name === "create") main += renderCreate();
     else if (route.name === "join") main += renderJoin();
     else if (route.name === "company") main += renderCompanyHome();
-    else if (route.name === "money") main += renderMoney();
-    else if (route.name === "people") main += renderPeople();
+      else if (route.name === "money") main += renderMoney();
+      else if (route.name === "tasks") main += renderTasks();
+      else if (route.name === "people") main += renderPeople();
     else if (route.name === "settings") main += renderSettings();
     return (
       '<div class="app"><aside class="sidebar" aria-label="' + esc(t("nav.main")) + '">' +
@@ -398,6 +428,7 @@
       '<nav class="nav" aria-label="' + esc(t("nav.company")) + '">' +
       '<a href="' + homeHref + '"' + (route.name === "company" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
+      tasksNav +
       (company ? '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" : "") +
       "</nav>" +
       '<nav class="nav" aria-label="' + esc(t("nav.companies")) + '">' +
@@ -414,9 +445,10 @@
       langToggle() + "</header>" +
       '<main class="main" id="main">' + main + "</main></div></div>" +
       '<nav class="bottombar" aria-label="' + esc(t("nav.main")) + '">' +
-      '<a href="' + (route.name === "company" || route.name === "people" || route.name === "money" ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + (company && (route.name === "company" || route.name === "people" || route.name === "money" || route.name === "tasks") ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
-      '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" +
+      (company ? '<a href="' + tasksHref + '"' + (route.name === "tasks" ? ' aria-current="page"' : "") + ">" + icon("i-tasks") + "<span>" + esc(t("tasks")) + "</span></a>" : "") +
+      (canMoney ? "" : '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>") +
       '<button type="button" data-action="more"' + (route.name === "settings" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
       renderSwitcher(company) + renderMore(company)
     );
@@ -446,7 +478,9 @@
     }
     return (
       '<dialog class="modal" id="more-modal" aria-labelledby="more-title"><div class="modal-head"><h2 id="more-title">' + esc(t("menuTitle")) + '</h2><button class="btn btn-ghost icon-btn" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
-      '<div class="modal-body menu-list"><a class="btn btn-secondary" href="#/settings">' + icon("i-settings", "icon-sm") + " " + esc(t("settings")) + "</a>" +
+      '<div class="modal-body menu-list">' +
+      (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("people")) + "</a>" : "") +
+      '<a class="btn btn-secondary" href="#/settings">' + icon("i-settings", "icon-sm") + " " + esc(t("settings")) + "</a>" +
       '<a class="btn btn-secondary" href="#/home">' + esc(t("allCompanies")) + "</a>" +
       '<a class="btn btn-secondary" href="#/companies/new">' + esc(t("newCompany")) + "</a>" +
       '<a class="btn btn-secondary" href="#/join">' + esc(t("joinNav")) + "</a>" +
@@ -560,7 +594,167 @@
     return (
       '<div class="page-head"><div><div class="eyebrow">' + esc(t("home")) + "</div><h1>" + esc(t("welcome", { name: state.user.display_name })) + '</h1><p class="sub">' + esc(company.name) + " · " + roleBadge(company.role) + "</p></div>" +
       '<div class="page-actions">' + moneyLink + '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("peopleLink")) + "</a></div></div>" +
-      '<div class="stack-lg">' + figures + note + card + "</div>"
+      '<div class="stack-lg">' + figures + note + card + openTasksBlock() + "</div>"
+    );
+  }
+
+  function openTasksBlock() {
+    var company = state.company;
+    var block = state.home && state.home.my_open_tasks;
+    var items = (block && block.items) || [];
+    var href = "#/companies/" + encodeURIComponent(company.id) + "/tasks";
+    var rows = items
+      .map(function (task) {
+        return taskCard(task, false);
+      })
+      .join("");
+    var empty = items.length ? "" : '<p class="muted">' + esc(t("emptyOpenTasks")) + "</p>";
+    return (
+      '<section class="card card-pad" aria-labelledby="h-open"><div class="card-head"><h2 class="card-title" id="h-open">' + esc(t("openTasks")) + '</h2><a class="btn btn-ghost btn-sm" href="' + href + '">' + esc(t("openTasksMore")) + "</a></div>" +
+      (rows ? '<div class="stack">' + rows + "</div>" : empty) +
+      "</section>"
+    );
+  }
+
+  function canManageTasks() {
+    return state.company && state.company.role !== "worker";
+  }
+
+  function canChangeTask(task) {
+    if (!state.company || !state.user) return false;
+    if (state.company.role !== "worker") return true;
+    return !!(task.assignee && task.assignee.user_id === state.user.id);
+  }
+
+  function isOverdue(task) {
+    if (!task.due_date || task.status === "done") return false;
+    return task.due_date < FirmaDeskDates.budapestParts(new Date()).iso;
+  }
+
+  function dueLabel(task) {
+    if (!task.due_date) return "";
+    var bits = task.due_date.split("-");
+    var text = FirmaDeskI18n.lang() === "en"
+      ? Number(bits[1]) + "/" + Number(bits[2])
+      : Number(bits[1]) + ". " + Number(bits[2]) + ".";
+    if (isOverdue(task)) text += " · " + t("overdue");
+    return text;
+  }
+
+  function assigneeHtml(task) {
+    if (!task.assignee) return '<span class="assignee none">' + esc(t("unassigned")) + "</span>";
+    var name = personName(task.assignee);
+    return '<span class="assignee"><span class="avatar sm ' + avatarClass(task.assignee.user_id) + '" aria-hidden="true">' + esc(initials(name)) + "</span><span>" + esc(name) + "</span></span>";
+  }
+
+  function taskCard(task, withStatus) {
+    var mine = task.assignee && state.user && task.assignee.user_id === state.user.id ? " mine" : "";
+    var done = task.status === "done" ? " done" : "";
+    var change = canChangeTask(task);
+    var due = task.due_date
+      ? '<span class="due' + (isOverdue(task) ? " overdue" : "") + '">' + icon("i-calendar", "icon-sm") + esc(dueLabel(task)) + "</span>"
+      : "";
+    var desc = task.description ? '<p class="desc">' + esc(task.description) + "</p>" : "";
+    var statuses = ["todo", "in_progress", "done"]
+      .map(function (status) {
+        return '<button type="button" data-action="task-status" data-id="' + esc(task.id) + '" data-status="' + status + '" aria-pressed="' + (task.status === status) + '">' + esc(t("status." + status)) + "</button>";
+      })
+      .join("");
+    var controls = withStatus && change
+      ? '<div class="status-ctl" role="group" aria-label="' + esc(t("status.group")) + '">' + statuses + "</div>"
+      : "";
+    var edit = withStatus && canManageTasks()
+      ? '<button class="btn btn-ghost icon-btn sm" type="button" data-action="edit-task" data-id="' + esc(task.id) + '" aria-label="' + esc(t("editTask")) + '">' + icon("i-pencil", "icon-sm") + "</button>"
+      : "";
+    return (
+      '<article class="task' + mine + done + (change ? "" : " readonly") + '" data-id="' + esc(task.id) + '" data-status="' + esc(task.status) + '"' + (change && withStatus ? ' draggable="true"' : "") + ">" +
+      '<div class="row" style="align-items:flex-start"><h3 class="t">' + esc(task.title) + "</h3>" + edit + "</div>" +
+      desc +
+      '<div class="meta">' + assigneeHtml(task) + due + "</div>" +
+      controls + "</article>"
+    );
+  }
+
+  function renderTasks() {
+    var company = state.company;
+    var tasks = state.tasks || [];
+    var open = tasks.filter(function (task) { return task.status !== "done"; }).length;
+    var done = tasks.length - open;
+    var late = tasks.filter(isOverdue).length;
+    var add = canManageTasks()
+      ? '<button class="btn btn-primary" type="button" data-action="open-task">' + icon("i-plus", "icon-sm") + " " + esc(t("addTask")) + "</button>"
+      : "";
+    if (!tasks.length) {
+      return (
+        '<div class="page-head"><div><div class="eyebrow">' + esc(t("tasks")) + "</div><h1>" + esc(t("tasksTitle")) + '</h1><p class="sub">' + esc(t("tasksLead", { open: 0, done: 0, late: 0 })) + "</p></div>" +
+        '<div class="page-actions">' + add + "</div></div>" +
+        '<div class="card empty-card"><h2 class="card-title">' + esc(t("emptyTasks")) + '</h2><p class="muted">' + esc(t("emptyTasksBody")) + "</p>" + add + "</div>" +
+        taskModal()
+      );
+    }
+    var filters = ["all", "mine", "todo", "done"]
+      .map(function (filter) {
+        var n = tasks.filter(function (task) { return taskMatches(task, filter); }).length;
+        return '<button type="button" data-action="task-filter" data-filter="' + filter + '" aria-pressed="' + (state.taskFilter === filter) + '">' + esc(t("filter." + filter)) + ' <span class="count">' + n + "</span></button>";
+      })
+      .join("");
+    var lanes = ["todo", "in_progress", "done"]
+      .map(function (status) {
+        var laneTasks = tasks.filter(function (task) { return task.status === status; });
+        var hidden = status === "done" && laneTasks.length > 5 && !state.doneOpen;
+        var shown = hidden ? laneTasks.slice(0, 5) : laneTasks;
+        var cards = shown.map(function (task) { return taskCard(task, true); }).join("");
+        var more = hidden
+          ? '<button class="collapse" type="button" data-action="show-done">' + esc(t("showDone")) + ' <span class="badge badge-todo plain">+' + (laneTasks.length - shown.length) + "</span></button>"
+          : "";
+        return '<section class="lane" aria-label="' + esc(t("status." + status)) + '" data-drop="' + status + '"><div class="lane-head"><span class="dot" style="--d:' + (status === "done" ? "var(--fd-accent)" : status === "in_progress" ? "var(--fd-warn)" : "var(--fd-ink-3)") + '"></span>' + esc(t("status." + status)) + '<span class="count">' + laneTasks.length + "</span></div>" + cards + more + "</section>";
+      })
+      .join("");
+    var mobileTasks = tasks.filter(function (task) { return taskMatches(task, state.taskFilter); });
+    var mobile = mobileTasks.length
+      ? mobileTasks.map(function (task) { return taskCard(task, true); }).join("")
+      : '<p class="muted">' + esc(t("emptyFilter")) + "</p>";
+    var note = company.role === "worker" ? '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("workerTasks")) + "</p>" : "";
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("tasks")) + "</div><h1>" + esc(t("tasksTitle")) + '</h1><p class="sub">' + esc(t("tasksLead", { open: open, done: done, late: late })) + "</p></div>" +
+      '<div class="page-actions">' + add + "</div></div>" +
+      '<div class="stack"><div class="only-mobile"><div class="seg" role="group" aria-label="' + esc(t("filter.group")) + '">' + filters + "</div></div>" +
+      '<div class="board only-desktop">' + lanes + "</div>" +
+      '<div class="stack only-mobile">' + mobile + "</div>" +
+      note + "</div>" +
+      taskModal()
+    );
+  }
+
+  function taskMatches(task, filter) {
+    if (filter === "mine") return !!(task.assignee && state.user && task.assignee.user_id === state.user.id);
+    if (filter === "todo") return task.status !== "done";
+    if (filter === "done") return task.status === "done";
+    return true;
+  }
+
+  function taskModal() {
+    var task = state.editingTask;
+    var assignee = task && task.assignee ? task.assignee.user_id : "";
+    var options = '<option value="">' + esc(t("unassigned")) + "</option>" + (state.members || [])
+      .map(function (member) {
+        return '<option value="' + esc(member.user_id) + '"' + (member.user_id === assignee ? " selected" : "") + ">" + esc(member.display_name) + "</option>";
+      })
+      .join("");
+    if (task && task.assignee && !(state.members || []).some(function (member) { return member.user_id === task.assignee.user_id; })) {
+      options += '<option value="' + esc(task.assignee.user_id) + '" selected>' + esc(personName(task.assignee)) + "</option>";
+    }
+    var remove = task && canManageTasks()
+      ? '<button class="btn btn-danger" type="button" data-action="delete-task" data-id="' + esc(task.id) + '">' + esc(t("deleteTask")) + "</button>"
+      : "";
+    return (
+      '<dialog class="modal" id="task-modal" aria-labelledby="task-dialog-title"><form data-form="task"><div class="modal-head"><h2 id="task-dialog-title">' + esc(task ? t("editTask") : t("addTask")) + '</h2><button class="btn btn-ghost icon-btn sm" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
+      '<div class="modal-body"><div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="field"><label for="task-title">' + esc(t("taskTitle")) + '</label><input class="input" id="task-title" maxlength="120" required value="' + esc(task ? task.title : "") + '" placeholder="' + esc(t("taskTitlePh")) + '"></div>' +
+      '<div class="field"><label for="task-desc">' + esc(t("taskDesc")) + ' <span class="faint">' + esc(t("taskDescOptional")) + '</span></label><textarea class="textarea" id="task-desc" maxlength="2000" placeholder="' + esc(t("taskDescPh")) + '">' + esc(task && task.description ? task.description : "") + "</textarea></div>" +
+      '<div class="form-grid cols-2"><div class="field"><label for="task-assignee">' + esc(t("assignee")) + '</label><select class="select" id="task-assignee">' + options + '</select></div>' +
+      '<div class="field"><label for="task-due">' + esc(t("due")) + '</label><input class="input" id="task-due" type="date" value="' + esc(task && task.due_date ? task.due_date : "") + '"></div></div></div>' +
+      '<div class="modal-foot">' + remove + '<button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="submit">' + esc(task ? t("save") : t("createTask")) + "</button></div></form></dialog>"
     );
   }
 
@@ -978,6 +1172,22 @@
         state.editingTx = null;
         queueFlash(t("saved"));
         await navigate();
+      } else if (kind === "task") {
+        var taskTitle = document.getElementById("task-title").value;
+        var taskPayload = {
+          title: taskTitle,
+          description: document.getElementById("task-desc").value,
+          assignee_id: document.getElementById("task-assignee").value || null,
+          due_date: document.getElementById("task-due").value || null,
+        };
+        if (state.editingTask) {
+          await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks/" + encodeURIComponent(state.editingTask.id), taskPayload);
+        } else {
+          await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks", taskPayload);
+        }
+        state.editingTask = null;
+        queueFlash(t("saved"));
+        await navigate();
       } else if (kind === "password") {
         await FirmaDeskApi.patch("/api/me", {
           current_password: document.getElementById("current-password").value,
@@ -1150,6 +1360,39 @@
       openDialog("entry-modal");
     } else if (action === "delete-entry") {
       ask(t("deleteEntryTitle"), t("deleteEntryBody"), t("deleteEntry"), { type: "delete-entry", id: actionEl.getAttribute("data-id") });
+    } else if (action === "open-task") {
+      state.editingTask = null;
+      render();
+      setTimeout(function () { openDialog("task-modal"); }, 0);
+    } else if (action === "edit-task") {
+      var taskId = actionEl.getAttribute("data-id");
+      state.editingTask = (state.tasks || []).find(function (task) { return task.id === taskId; }) || null;
+      if (!state.editingTask) return;
+      render();
+      setTimeout(function () { openDialog("task-modal"); }, 0);
+    } else if (action === "delete-task") {
+      ask(t("deleteTaskTitle"), t("deleteTaskBody"), t("deleteTask"), { type: "delete-task", id: actionEl.getAttribute("data-id") });
+    } else if (action === "task-filter") {
+      state.taskFilter = actionEl.getAttribute("data-filter") || "all";
+      render();
+    } else if (action === "show-done") {
+      state.doneOpen = true;
+      render();
+    } else if (action === "task-status") {
+      var next = actionEl.getAttribute("data-status");
+      var currentId = actionEl.getAttribute("data-id");
+      var current = (state.tasks || []).find(function (task) { return task.id === currentId; });
+      if (!current || current.status === next) return;
+      try {
+        await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks/" + encodeURIComponent(currentId), { status: next });
+        await loadTasks(state.company.id);
+        render();
+      } catch (err) {
+        if (err.status === 401) return signedOut();
+        state.flash = errText(err);
+        state.flashKind = "error";
+        render();
+      }
     }
   }
 
@@ -1167,6 +1410,9 @@
         return;
       } else if (pending.type === "delete-entry") {
         await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/transactions/" + encodeURIComponent(pending.id));
+      } else if (pending.type === "delete-task") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks/" + encodeURIComponent(pending.id));
+        state.editingTask = null;
       } else if (pending.type === "transfer") {
         await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/transfer", { new_owner_user_id: pending.userId });
       }
@@ -1230,6 +1476,43 @@
 
   document.addEventListener("click", function (event) {
     onClick(event);
+  });
+  document.addEventListener("dragstart", function (event) {
+    var card = event.target.closest(".task[draggable='true']");
+    if (!card || !event.dataTransfer) return;
+    event.dataTransfer.setData("text/plain", card.getAttribute("data-id") || "");
+    event.dataTransfer.effectAllowed = "move";
+  });
+  document.addEventListener("dragover", function (event) {
+    var lane = event.target.closest("[data-drop]");
+    if (!lane) return;
+    event.preventDefault();
+    document.querySelectorAll(".lane.dragover").forEach(function (el) {
+      if (el !== lane) el.classList.remove("dragover");
+    });
+    lane.classList.add("dragover");
+  });
+  document.addEventListener("dragend", function () {
+    document.querySelectorAll(".lane.dragover").forEach(function (el) { el.classList.remove("dragover"); });
+  });
+  document.addEventListener("drop", function (event) {
+    var lane = event.target.closest("[data-drop]");
+    if (!lane || !event.dataTransfer) return;
+    event.preventDefault();
+    document.querySelectorAll(".lane.dragover").forEach(function (el) { el.classList.remove("dragover"); });
+    var id = event.dataTransfer.getData("text/plain");
+    var status = lane.getAttribute("data-drop");
+    var task = (state.tasks || []).find(function (item) { return item.id === id; });
+    if (!task || task.status === status || !canChangeTask(task)) return;
+    FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks/" + encodeURIComponent(id), { status: status })
+      .then(function () { return loadTasks(state.company.id); })
+      .then(function () { render(); })
+      .catch(function (err) {
+        if (err.status === 401) return signedOut();
+        state.flash = errText(err);
+        state.flashKind = "error";
+        render();
+      });
   });
   document.addEventListener("submit", function (event) {
     onSubmit(event);
