@@ -1,0 +1,957 @@
+/* FirmaDesk signed-in app. Hash routes, no build step. */
+(function () {
+  var state = {
+    user: null,
+    companies: [],
+    company: null,
+    home: null,
+    members: [],
+    joinCode: null,
+    route: { name: "signin" },
+    flash: "",
+    flashKind: "info",
+    preview: null,
+    signupLang: "hu",
+    pending: null,
+    routeKey: "",
+  };
+  var navGen = 0;
+
+  function t(key, vars) {
+    return FirmaDeskI18n.t(key, vars);
+  }
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function icon(id, extra) {
+    return '<svg class="icon' + (extra ? " " + extra : "") + '" aria-hidden="true"><use href="#' + id + '"/></svg>';
+  }
+
+  function logo(href, extra) {
+    return (
+      '<a class="logo' + (extra ? " " + extra : "") + '" href="' + href + '" aria-label="FirmaDesk"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M7 5.5v13"/><path d="M7 6h10"/><path d="M7 12h7"/></svg></span>FirmaDesk</a>'
+    );
+  }
+
+  function errText(err) {
+    var code = err && err.code ? err.code : "internal_error";
+    if (code === "not_found") return t("access");
+    if (FirmaDeskI18n.has("err." + code)) return t("err." + code);
+    return t("err.internal_error");
+  }
+
+  function initials(name) {
+    var parts = String(name || "").trim().split(/\s+/).slice(0, 2);
+    return parts
+      .map(function (part) {
+        return part.charAt(0).toUpperCase();
+      })
+      .join("");
+  }
+
+  function avatarClass(id) {
+    var n = 0;
+    var s = String(id || "");
+    for (var i = 0; i < s.length; i++) n = (n + s.charCodeAt(i)) % 6;
+    return "av" + (n + 1);
+  }
+
+  function formatWhen(ms) {
+    try {
+      return new Intl.DateTimeFormat(FirmaDeskI18n.lang() === "en" ? "en-GB" : "hu-HU", {
+        timeZone: "Europe/Budapest",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      }).format(new Date(ms));
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function memberLabel(n) {
+    if (FirmaDeskI18n.lang() === "en") return n === 1 ? "1 member" : n + " members";
+    return n + " tag";
+  }
+
+  function roleBadge(role) {
+    return '<span class="badge badge-' + esc(role) + '">' + esc(t("role." + role)) + "</span>";
+  }
+
+  function langToggle() {
+    var lang = FirmaDeskI18n.lang();
+    return (
+      '<div class="seg lang" role="group" aria-label="' + esc(t("lang.group")) + '">' +
+      '<button type="button" data-lang="hu" aria-pressed="' + (lang === "hu") + '">HU</button>' +
+      '<button type="button" data-lang="en" aria-pressed="' + (lang === "en") + '">EN</button></div>'
+    );
+  }
+
+  function flashHtml() {
+    if (!state.flash) return "";
+    var kind = state.flashKind === "error" ? " error" : " info";
+    return '<div class="notice' + kind + '" role="alert">' + icon("i-info") + "<span>" + esc(state.flash) + "</span></div>";
+  }
+
+  function mark(name) {
+    var ch = String(name || "?").trim().charAt(0).toUpperCase();
+    return ch || "?";
+  }
+
+  function currentCompanyId() {
+    if (state.route && state.route.id && state.company && state.company.id === state.route.id) return state.route.id;
+    try {
+      var saved = localStorage.getItem("firmadesk.currentCompany.v1");
+      if (saved && state.companies.some(function (company) { return company.id === saved; })) return saved;
+    } catch (err) {
+      /* ignore */
+    }
+    return "";
+  }
+
+  function currentCompany() {
+    var id = currentCompanyId();
+    if (state.company && state.company.id === id) return state.company;
+    return state.companies.find(function (company) { return company.id === id; }) || null;
+  }
+
+  function parseRoute() {
+    var raw = (location.hash || "").replace(/^#/, "");
+    if (!raw || raw === "/") return { name: state.user ? "home" : "signin" };
+    var parts = raw.split("/").filter(Boolean).map(decodeURIComponent);
+    var head = parts[0];
+    if (["signin", "signup", "home", "join", "settings", "privacy", "terms"].indexOf(head) !== -1) return { name: head };
+    if (head === "companies" && parts[1] === "new") return { name: "create" };
+    if (head === "companies" && parts[1]) {
+      var sub = parts[2] || "";
+      if (sub === "people") return { name: "people", id: parts[1] };
+      if (sub === "money" || sub === "tasks" || sub === "chat") return { name: "soon", id: parts[1], section: sub };
+      if (!sub) return { name: "company", id: parts[1] };
+    }
+    return { name: state.user ? "home" : "signin" };
+  }
+
+  function isPublic(name) {
+    return name === "signin" || name === "signup" || name === "privacy" || name === "terms";
+  }
+
+  async function navigate() {
+    var gen = ++navGen;
+    var route = parseRoute();
+    if ((route.name === "signin" || route.name === "signup") && state.user) {
+      location.hash = "#/home";
+      return;
+    }
+    if (!state.user && !isPublic(route.name)) {
+      location.hash = "#/signin";
+      return;
+    }
+    if (route.name === "soon") {
+      try {
+        sessionStorage.setItem("firmadesk.flash", t("soon"));
+      } catch (err) {
+        state.flash = t("soon");
+      }
+      location.hash = "#/companies/" + encodeURIComponent(route.id);
+      return;
+    }
+    try {
+      var stored = sessionStorage.getItem("firmadesk.flash");
+      if (stored) {
+        sessionStorage.removeItem("firmadesk.flash");
+        state.flash = stored;
+        state.flashKind = "info";
+      }
+    } catch (err) {
+      /* ignore */
+    }
+    state.route = route;
+    if (state.user && !isPublic(route.name)) {
+      try {
+        var list = await FirmaDeskApi.get("/api/companies");
+        if (gen !== navGen) return;
+        state.companies = list.companies || [];
+      } catch (err) {
+        if (err.status === 401) return signedOut();
+        state.flash = errText(err);
+        state.flashKind = "error";
+      }
+    }
+    if (route.id) {
+      try {
+        var detail = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id));
+        if (gen !== navGen) return;
+        state.company = detail.company;
+        state.home = detail.home || {};
+        localStorage.setItem("firmadesk.currentCompany.v1", route.id);
+      } catch (err) {
+        if (gen !== navGen) return;
+        if (err.status === 401) return signedOut();
+        state.company = null;
+        state.home = null;
+        state.flash = t("access");
+        state.flashKind = "error";
+        if (location.hash !== "#/home") location.hash = "#/home";
+        return;
+      }
+      if (route.name === "people") {
+        try {
+          var members = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/members");
+          if (gen !== navGen) return;
+          state.members = members.members || [];
+          state.joinCode = null;
+          if (state.company.role !== "worker") {
+            state.joinCode = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/join-code");
+          }
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
+    } else {
+      state.company = null;
+      state.home = null;
+      state.members = [];
+      state.joinCode = null;
+    }
+    if (gen !== navGen) return;
+    render();
+  }
+
+  function signedOut() {
+    FirmaDeskAuth.clear();
+    state.user = null;
+    state.companies = [];
+    if (location.hash !== "#/signin") location.hash = "#/signin";
+    else render();
+  }
+
+  function render() {
+    var skip = document.getElementById("skip");
+    if (skip) skip.textContent = t("skip");
+    document.documentElement.lang = FirmaDeskI18n.lang();
+    var route = state.route;
+    var titles = {
+      signin: "app.signinTitle",
+      signup: "app.signupTitle",
+      home: "app.homeTitle",
+      company: "app.companyTitle",
+      people: "app.peopleTitle",
+      settings: "app.settingsTitle",
+      join: "app.joinTitle",
+      create: "app.createTitle",
+      privacy: "privacy.title",
+      terms: "terms.title",
+    };
+    document.title = t(titles[route.name] || "app.homeTitle");
+    var html = "";
+    if (route.name === "signin" || route.name === "signup") html = renderAuth(route.name);
+    else if (route.name === "privacy" || route.name === "terms") html = renderLegal(route.name);
+    else html = renderShell(route);
+    document.getElementById("root").innerHTML = html;
+    var key = route.name + ":" + (route.id || "");
+    if (key !== state.routeKey) {
+      state.routeKey = key;
+      var heading = document.querySelector("#main h1");
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        heading.focus();
+      }
+    }
+  }
+
+  function renderAuth(which) {
+    var signup = which === "signup";
+    var lang = state.signupLang || FirmaDeskI18n.lang();
+    var fields = signup
+      ? '<div class="field"><label for="dn">' + esc(t("displayName")) + '</label><input class="input" id="dn" name="display_name" autocomplete="name" required minlength="2" maxlength="40" placeholder="' + esc(t("displayPh")) + '"><span class="hint">' + esc(t("displayHint")) + "</span></div>" +
+        '<div class="field"><label for="email">' + esc(t("email")) + '</label><input class="input" id="email" name="email" type="email" autocomplete="email" required placeholder="' + esc(t("emailPh")) + '"></div>' +
+        '<div class="field"><label for="pw">' + esc(t("password")) + '</label><input class="input" id="pw" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="200" placeholder="' + esc(t("passwordPh")) + '"></div>' +
+        '<div class="field"><span class="label">' + esc(t("language")) + '</span><div class="seg" role="group" aria-label="' + esc(t("language")) + '" style="justify-self:start">' +
+        '<button type="button" data-signup-lang="hu" aria-pressed="' + (lang === "hu") + '">' + esc(t("hungarian")) + "</button>" +
+        '<button type="button" data-signup-lang="en" aria-pressed="' + (lang === "en") + '">' + esc(t("english")) + "</button></div></div>" +
+        '<button class="btn btn-primary btn-lg btn-block" type="submit">' + esc(t("createAccount")) + "</button>" +
+        '<p class="hint" style="text-align:center">' + esc(t("termsNote")) + " " +
+        '<a href="index.html#privacy">' + esc(t("privacy")) + "</a> · <a href=\"index.html#terms\">" + esc(t("terms")) + "</a></p>"
+      : '<div class="field"><label for="email">' + esc(t("email")) + '</label><input class="input" id="email" name="email" type="email" autocomplete="email" required placeholder="' + esc(t("emailPh")) + '"></div>' +
+        '<div class="field"><label for="pw">' + esc(t("password")) + '</label><input class="input" id="pw" name="password" type="password" autocomplete="current-password" required></div>' +
+        '<p class="hint" id="pwe">' + esc(t("passwordHint")) + "</p>" +
+        '<button class="btn btn-primary btn-lg btn-block" type="submit">' + esc(t("login")) + "</button>";
+    return (
+      '<div class="auth"><aside class="auth-art" aria-hidden="true"><div class="grid"></div>' +
+      logo("index.html") +
+      '<div style="position:relative;z-index:1"><blockquote>' + esc(t("quote")).replace(esc(t("quoteEm")), "<em>" + esc(t("quoteEm")) + "</em>") + '</blockquote><div class="chipcode">7K2M-Q9PL</div></div>' +
+      "<small>" + esc(t("quoteNote")) + "</small></aside>" +
+      '<div class="auth-main"><div class="auth-top">' + logo("index.html", "m") + langToggle() + "</div>" +
+      '<main class="auth-card" id="main"><h1 class="display">' + esc(signup ? t("signupTitle") : t("signinTitle")) + "</h1>" +
+      '<p class="sub">' + esc(signup ? t("signupLead") : t("signinLead")) + "</p>" +
+      '<div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<form data-form="' + which + '" novalidate>' + fields + "</form>" +
+      '<p class="alt">' + (signup
+        ? esc(t("haveAccount")) + ' <a href="#/signin">' + esc(t("login")) + "</a>"
+        : esc(t("noAccount")) + ' <a href="#/signup">' + esc(t("signup")) + "</a>") +
+      "</p></main></div></div>"
+    );
+  }
+
+  function renderLegal(which) {
+    var prefix = which === "privacy" ? "privacy" : "terms";
+    return (
+      '<main class="legal" id="main"><div class="legal-top">' + logo("index.html") + langToggle() + "</div>" +
+      "<h1>" + esc(t(prefix + ".title")) + "</h1><p>" + esc(t(prefix + ".lead")) + "</p>" +
+      "<p>" + esc(t(prefix + ".p1")) + "</p><p>" + esc(t(prefix + ".p2")) + "</p><p>" + esc(t(prefix + ".p3")) + "</p>" +
+      (which === "privacy" ? "<p>" + esc(t("privacy.p4")) + "</p>" : "") +
+      '<p><a href="index.html">' + esc(t("backHome")) + "</a></p></main>"
+    );
+  }
+
+  function renderShell(route) {
+    var company = currentCompany();
+    var active = route.name === "people" ? "people" : route.name === "settings" ? "more" : "home";
+    var homeHref = company ? "#/companies/" + encodeURIComponent(company.id) : "#/home";
+    var peopleHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/people" : "#/home";
+    var switchName = company ? company.name : t("noCompany");
+    var switchMeta = company ? t("role." + company.role) + " · " + memberLabel(company.member_count) : t("pickCompany");
+    var main = flashHtml();
+    if (route.name === "home") main += renderCompanyList();
+    else if (route.name === "create") main += renderCreate();
+    else if (route.name === "join") main += renderJoin();
+    else if (route.name === "company") main += renderCompanyHome();
+    else if (route.name === "people") main += renderPeople();
+    else if (route.name === "settings") main += renderSettings();
+    return (
+      '<div class="app"><aside class="sidebar" aria-label="' + esc(t("nav.main")) + '">' +
+      logo("index.html") +
+      '<button class="side-switch" type="button" data-action="switcher" aria-label="' + esc(t("switcher") + ": " + switchName) + '">' +
+      '<span class="co-mark" aria-hidden="true">' + esc(mark(company ? company.name : "?")) + "</span>" +
+      '<span class="t"><span class="n">' + esc(switchName) + '</span><span class="r">' + esc(switchMeta) + "</span></span>" +
+      icon("i-updown", "icon-sm faint") + "</button>" +
+      '<nav class="nav" aria-label="' + esc(t("nav.company")) + '">' +
+      '<a href="' + homeHref + '"' + (active === "home" && route.name !== "home" && route.name !== "create" && route.name !== "join" && route.name !== "settings" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      (company ? '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" : "") +
+      "</nav>" +
+      '<nav class="nav" aria-label="' + esc(t("nav.companies")) + '">' +
+      '<a href="#/home"' + (route.name === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("allCompanies")) + "</span></a>" +
+      '<a href="#/companies/new"' + (route.name === "create" ? ' aria-current="page"' : "") + ">" + icon("i-plus") + "<span>" + esc(t("newCompany")) + "</span></a>" +
+      '<a href="#/join"' + (route.name === "join" ? ' aria-current="page"' : "") + ">" + icon("i-key") + "<span>" + esc(t("joinNav")) + "</span></a>" +
+      "</nav>" +
+      '<div class="side-foot">' + langToggle() +
+      '<div class="who"><span class="avatar ' + avatarClass(state.user.id) + '" aria-hidden="true">' + esc(initials(state.user.display_name)) + "</span><div><div class=\"n\">" + esc(state.user.display_name) + '</div><div class="e">' + esc(state.user.email) + "</div></div></div>" +
+      '<button class="btn btn-ghost btn-sm" type="button" data-action="logout" style="justify-content:flex-start">' + icon("i-logout", "icon-sm") + " " + esc(t("logout")) + "</button>" +
+      "</div></aside>" +
+      '<div class="col-main" style="min-width:0"><header class="topbar">' +
+      '<button class="co" type="button" data-action="switcher" aria-label="' + esc(t("switcher") + ": " + switchName) + '"><span class="co-mark" aria-hidden="true">' + esc(mark(company ? company.name : "?")) + '</span><span class="co-name">' + esc(switchName) + "</span>" + icon("i-updown", "icon-sm faint") + "</button>" +
+      langToggle() + "</header>" +
+      '<main class="main" id="main">' + main + "</main></div></div>" +
+      '<nav class="bottombar" aria-label="' + esc(t("nav.main")) + '">' +
+      '<a href="' + (route.name === "company" || route.name === "people" ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" +
+      '<button type="button" data-action="more"' + (route.name === "settings" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
+      renderSwitcher(company) + renderMore(company)
+    );
+  }
+
+  function renderSwitcher(company) {
+    var items = state.companies
+      .map(function (item) {
+        return (
+          '<a class="company-card card" href="#/companies/' + encodeURIComponent(item.id) + '"><span class="co-mark">' + esc(mark(item.name)) + "</span><span class=\"t\"><span class=\"n\">" + esc(item.name) + '</span><span class="meta">' + roleBadge(item.role) + "<span>" + esc(memberLabel(item.member_count)) + "</span></span></span></a>"
+        );
+      })
+      .join("");
+    return (
+      '<dialog class="modal" id="switch-modal" aria-labelledby="switch-title"><div class="modal-head"><h2 id="switch-title">' + esc(t("switcher")) + '</h2><button class="btn btn-ghost icon-btn" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
+      '<div class="modal-body"><div class="menu-list">' + (items || '<p class="muted">' + esc(t("noMemberships")) + "</p>") +
+      '<a class="btn btn-secondary" href="#/home">' + icon("i-home", "icon-sm") + " " + esc(t("allCompanies")) + "</a>" +
+      '<a class="btn btn-secondary" href="#/companies/new">' + icon("i-plus", "icon-sm") + " " + esc(t("newCompany")) + "</a>" +
+      '<a class="btn btn-secondary" href="#/join">' + icon("i-key", "icon-sm") + " " + esc(t("joinNav")) + "</a></div></div></dialog>"
+    );
+  }
+
+  function renderMore(company) {
+    var leave = "";
+    if (company && state.route.id === company.id) {
+      leave = '<button class="btn btn-secondary" type="button" data-action="leave">' + esc(t("leave")) + "</button>";
+    }
+    return (
+      '<dialog class="modal" id="more-modal" aria-labelledby="more-title"><div class="modal-head"><h2 id="more-title">' + esc(t("menuTitle")) + '</h2><button class="btn btn-ghost icon-btn" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
+      '<div class="modal-body menu-list"><a class="btn btn-secondary" href="#/settings">' + icon("i-settings", "icon-sm") + " " + esc(t("settings")) + "</a>" +
+      '<a class="btn btn-secondary" href="#/home">' + esc(t("allCompanies")) + "</a>" +
+      '<a class="btn btn-secondary" href="#/companies/new">' + esc(t("newCompany")) + "</a>" +
+      '<a class="btn btn-secondary" href="#/join">' + esc(t("joinNav")) + "</a>" +
+      leave +
+      '<button class="btn btn-ghost" type="button" data-action="logout">' + icon("i-logout", "icon-sm") + " " + esc(t("logout")) + "</button></div></dialog>" +
+      '<dialog class="modal" id="confirm-modal" aria-labelledby="confirm-title"><div class="modal-head"><h2 id="confirm-title"></h2></div><div class="modal-body"><p class="muted" id="confirm-body"></p></div><div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-danger" type="button" id="confirm-yes" data-action="confirm-yes"></button></div></dialog>'
+    );
+  }
+
+  function renderCompanyList() {
+    var owned = state.companies.filter(function (company) { return company.role === "owner"; });
+    var joined = state.companies.filter(function (company) { return company.role !== "owner"; });
+    if (!state.companies.length) {
+      return (
+        '<div class="page-head"><div><div class="eyebrow">FirmaDesk</div><h1>' + esc(t("emptyTitle")) + "</h1><p class=\"sub\">" + esc(t("emptyBody")) + "</p></div></div>" +
+        '<div class="card empty-card"><a class="btn btn-primary" href="#/companies/new">' + icon("i-plus", "icon-sm") + " " + esc(t("newCompany")) + '</a><a class="btn btn-secondary" href="#/join">' + icon("i-key", "icon-sm") + " " + esc(t("joinNav")) + "</a></div>"
+      );
+    }
+    function cards(list) {
+      return (
+        '<div class="company-grid">' +
+        list
+          .map(function (company) {
+            return (
+              '<a class="card company-card" href="#/companies/' + encodeURIComponent(company.id) + '"><span class="co-mark">' + esc(mark(company.name)) + '</span><span class="t"><span class="n">' + esc(company.name) + '</span><span class="meta">' + roleBadge(company.role) + "<span>" + esc(memberLabel(company.member_count)) + "</span></span></span>" + icon("i-chevron") + "</a>"
+            );
+          })
+          .join("") +
+        "</div>"
+      );
+    }
+    return (
+      '<div class="page-head"><div><div class="eyebrow">FirmaDesk</div><h1>' + esc(t("listHead")) + '</h1><p class="sub">' + esc(t("listLead")) + "</p></div>" +
+      '<div class="page-actions"><a class="btn btn-secondary" href="#/join">' + esc(t("joinNav")) + '</a><a class="btn btn-primary" href="#/companies/new">' + icon("i-plus", "icon-sm") + " " + esc(t("createSubmit")) + "</a></div></div>" +
+      '<div class="stack-lg">' +
+      (owned.length ? "<section><h2 class=\"card-title\" style=\"margin-bottom:12px\">" + esc(t("owned")) + "</h2>" + cards(owned) + "</section>" : "") +
+      (joined.length ? "<section><h2 class=\"card-title\" style=\"margin-bottom:12px\">" + esc(t("joined")) + "</h2>" + cards(joined) + "</section>" : "") +
+      "</div>"
+    );
+  }
+
+  function renderCreate() {
+    return (
+      '<div class="page-head"><div><div class="eyebrow">FirmaDesk</div><h1>' + esc(t("createTitle")) + '</h1><p class="sub">' + esc(t("createLead")) + "</p></div></div>" +
+      '<form class="card card-pad" data-form="create" style="display:grid;gap:16px;max-width:480px" novalidate>' +
+      '<div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="field"><label for="company-name">' + esc(t("companyName")) + '</label><input class="input" id="company-name" name="name" required minlength="2" maxlength="80" autocomplete="organization"></div>' +
+      '<button class="btn btn-primary" type="submit">' + esc(t("createSubmit")) + "</button></form>"
+    );
+  }
+
+  function renderJoin() {
+    var preview = state.preview
+      ? '<section class="card card-pad" aria-live="polite"><h2 class="card-title">' + esc(state.preview.company_name) + "</h2>" +
+        '<p class="muted" style="margin-top:8px">' + esc(t("previewOwner")) + ": " + esc(state.preview.owner_display_name) + "</p>" +
+        '<p class="muted">' + esc(t("previewMembers")) + ": " + esc(memberLabel(state.preview.member_count)) + "</p>" +
+        '<button class="btn btn-primary" type="button" data-action="confirm-join" style="margin-top:16px">' + esc(t("joinConfirm")) + "</button></section>"
+      : "";
+    return (
+      '<div class="page-head"><div><div class="eyebrow">FirmaDesk</div><h1>' + esc(t("joinTitlePage")) + '</h1><p class="sub">' + esc(t("joinLead")) + "</p></div></div>" +
+      '<div class="stack" style="max-width:480px"><form class="card card-pad" data-form="preview" style="display:grid;gap:16px" novalidate>' +
+      '<div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="field"><label for="join-code">' + esc(t("code")) + '</label><input class="input" id="join-code" name="code" required autocomplete="off" autocapitalize="characters" placeholder="' + esc(t("codePh")) + '" value="' + esc(state.preview ? state.preview.code : "") + '"></div>' +
+      '<button class="btn btn-secondary" type="submit">' + esc(t("preview")) + "</button></form>" + preview + "</div>"
+    );
+  }
+
+  function renderCompanyHome() {
+    var company = state.company;
+    var code = state.home && state.home.join_code ? state.home.join_code.code : "";
+    var card = code
+      ? joinCard(code, { title: t("joinTitle"), help: t("joinHelp"), copyLabel: t("copy"), rotate: false })
+      : "";
+    var note = company.role === "worker"
+      ? '<div class="notice info" role="note">' + icon("i-info") + "<span>" + esc(t("workerMoney")) + "</span></div>"
+      : "";
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("home")) + "</div><h1>" + esc(t("welcome", { name: state.user.display_name })) + '</h1><p class="sub">' + esc(company.name) + " · " + roleBadge(company.role) + "</p></div>" +
+      '<div class="page-actions"><a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("peopleLink")) + "</a></div></div>" +
+      '<div class="stack-lg"><div class="stats"><div class="card stat"><div class="k">' + icon("i-users", "icon-sm") + esc(t("memberStat")) + '</div><div class="v num">' + esc(String(company.member_count)) + '</div><div class="d">' + esc(memberLabel(company.member_count)) + "</div></div></div>" +
+      note + card + "</div>"
+    );
+  }
+
+  function joinCard(code, opts) {
+    var qr = "";
+    try {
+      qr = FirmaDeskQR.svg(code);
+    } catch (err) {
+      qr = "";
+    }
+    return (
+      '<section class="join" aria-labelledby="h-join"><div class="join-body row"><div class="stack" style="justify-items:center;text-align:center;align-content:center;gap:16px">' +
+      '<div><h2 class="card-title" id="h-join">' + esc(opts.title) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin-top:4px;max-width:44ch">' + esc(opts.help) + "</p></div>" +
+      '<div class="code num">' + esc(code) + "</div>" +
+      '<div class="row" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="copy" data-code="' + esc(code) + '">' + icon("i-copy", "icon-sm") + ' <span data-copy-label>' + esc(opts.copyLabel) + "</span></button>" +
+      (opts.rotate ? '<button class="btn btn-secondary" type="button" data-action="open-rotate">' + icon("i-refresh", "icon-sm") + " " + esc(t("rotate")) + "</button>" : "") +
+      "</div>" +
+      (opts.uses != null ? '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("uses", { n: opts.uses })) + "</p>" : "") +
+      (opts.rotateHint ? '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("rotateHint")) + "</p>" : "") +
+      '</div><figure class="qr" aria-label="' + esc(t("qrLabel")) + '">' + qr + "</figure></div></section>"
+    );
+  }
+
+  function renderPeople() {
+    var company = state.company;
+    var isOwner = company.role === "owner";
+    var isManager = company.role === "manager";
+    var seeEmail = isOwner || isManager;
+    var codeBlock = "";
+    if ((isOwner || isManager) && state.joinCode && state.joinCode.code) {
+      codeBlock = joinCard(state.joinCode.code, {
+        title: t("joinTitlePeople"),
+        help: t("joinHelpPeople"),
+        copyLabel: t("copyCode"),
+        rotate: isOwner,
+        rotateHint: true,
+        uses: state.joinCode.use_count,
+      });
+    }
+    function roleControl(member, suffix) {
+      if (!(isOwner && member.role !== "owner")) {
+        return '<span class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("role." + member.role)) + "</span>";
+      }
+      var id = "role-" + member.user_id + suffix;
+      return (
+        '<label class="sr-only" for="' + esc(id) + '">' + esc(member.display_name) + "</label>" +
+        '<select class="select" id="' + esc(id) + '" data-action="role" data-user="' + esc(member.user_id) + '" style="min-height:36px;width:auto">' +
+        '<option value="manager"' + (member.role === "manager" ? " selected" : "") + ">" + esc(t("role.manager")) + "</option>" +
+        '<option value="worker"' + (member.role === "worker" ? " selected" : "") + ">" + esc(t("role.worker")) + "</option></select>"
+      );
+    }
+    var rows = state.members.map(function (member) {
+      var self = member.user_id === state.user.id;
+      var canRemove = !self && ((isOwner && member.role !== "owner") || (isManager && member.role === "worker"));
+      var removeBtn = canRemove
+        ? '<button class="btn btn-ghost icon-btn sm" type="button" data-action="remove" data-user="' + esc(member.user_id) + '" data-name="' + esc(member.display_name) + '" aria-label="' + esc(t("remove") + " " + member.display_name) + '">' + icon("i-x", "icon-sm") + "</button>"
+        : "";
+      return { member: member, self: self, removeBtn: removeBtn };
+    });
+    var desktop =
+      '<div class="table-wrap only-desktop"><table class="table"><caption class="sr-only">' + esc(t("membersTitle")) + "</caption><thead><tr><th scope=\"col\">" + esc(t("col.name")) + "</th><th scope=\"col\">" + esc(t("col.role")) + "</th><th scope=\"col\">" + esc(t("col.joined")) + '</th><th scope="col" class="r">' + esc(t("col.change")) + "</th></tr></thead><tbody>" +
+      rows
+        .map(function (row) {
+          var member = row.member;
+          return (
+            "<tr><td><div class=\"person\"><span class=\"avatar lg " + avatarClass(member.user_id) + '" aria-hidden="true">' + esc(initials(member.display_name)) + '</span><div><div class="n">' + esc(member.display_name) + (row.self ? ' <span class="faint" style="font-weight:400">' + esc(t("you")) + "</span>" : "") + "</div>" +
+            (seeEmail ? '<div class="e">' + esc(member.email || "") + "</div>" : "") +
+            "</div></div></td><td>" + roleBadge(member.role) + '</td><td class="num muted">' + esc(formatWhen(member.joined_at)) + '</td><td class="r"><div class="row-actions" style="align-items:center;gap:8px">' + roleControl(member, "") + row.removeBtn + "</div></td></tr>"
+          );
+        })
+        .join("") +
+      "</tbody></table></div>";
+    var mobile =
+      '<div class="table-wrap only-mobile"><div>' +
+      rows
+        .map(function (row) {
+          var member = row.member;
+          return (
+            '<div class="member-mobile"><div class="person"><span class="avatar ' + avatarClass(member.user_id) + '" aria-hidden="true">' + esc(initials(member.display_name)) + '</span><div><div class="n">' + esc(member.display_name) + (row.self ? " " + esc(t("you")) : "") + "</div>" +
+            (seeEmail && member.email ? '<div class="e">' + esc(member.email) + "</div>" : "") +
+            "</div></div><div class=\"row\" style=\"margin-top:8px\">" + roleBadge(member.role) + "<span class=\"faint\">" + esc(formatWhen(member.joined_at)) + "</span></div>" +
+            '<div class="member-actions" style="margin-top:8px">' + roleControl(member, "-m") + row.removeBtn + "</div></div>"
+          );
+        })
+        .join("") +
+      "</div></div>";
+    var others = state.members.filter(function (member) { return member.role !== "owner"; });
+    var transfer = isOwner
+      ? '<section class="card card-pad"><h2 class="card-title">' + esc(t("transferTitle")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin:6px 0 16px">' + esc(t("transferBody")) + "</p>" +
+        (others.length
+          ? '<div class="row" style="flex-wrap:nowrap"><label class="sr-only" for="transfer-user">' + esc(t("transferTitle")) + '</label><select class="select" id="transfer-user">' +
+            others.map(function (member) {
+              return '<option value="' + esc(member.user_id) + '">' + esc(member.display_name) + " (" + esc(t("role." + member.role)) + ")</option>";
+            }).join("") +
+            '</select><button class="btn btn-secondary" type="button" data-action="open-transfer">' + esc(t("transferGo")) + "</button></div>"
+          : '<p class="muted">' + esc(t("transferEmpty")) + "</p>") +
+        "</section>"
+      : "";
+    var leave = '<section class="card card-pad"><h2 class="card-title">' + esc(t("leaveTitle")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin:6px 0 16px">' + esc(isOwner ? t("leaveOwner") : t("leaveBody")) + '</p><button class="btn btn-secondary" type="button" data-action="leave"' + (isOwner ? " disabled" : "") + ">" + esc(t("leave")) + "</button></section>";
+    var danger = isOwner
+      ? '<section class="danger-zone" aria-labelledby="h-danger"><div class="row"><div><h2 class="card-title neg" id="h-danger">' + esc(t("danger")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin-top:4px">' + esc(t("dangerBody")) + '</p></div><button class="btn btn-danger" type="button" data-action="open-delete">' + icon("i-trash", "icon-sm") + " " + esc(t("delete")) + "</button></div></section>" +
+        '<dialog class="modal" id="delete-modal" aria-labelledby="del-t"><div class="modal-head"><h2 id="del-t">' + esc(t("deleteTitle")) + '</h2></div><form data-form="delete"><div class="modal-body"><p class="muted">' + esc(t("deleteBody", { name: company.name })) + '</p><div class="field"><label for="confirm-name">' + esc(t("confirmName")) + '</label><input class="input" id="confirm-name" autocomplete="off"></div></div><div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-danger" id="confirm-delete" type="submit" disabled>' + esc(t("delete")) + "</button></div></form></dialog>" +
+        '<dialog class="modal" id="rename-modal" aria-labelledby="ren-t"><div class="modal-head"><h2 id="ren-t">' + esc(t("renameTitle")) + '</h2></div><form data-form="rename"><div class="modal-body"><div class="field"><label for="rename-name">' + esc(t("companyName")) + '</label><input class="input" id="rename-name" value="' + esc(company.name) + '" required minlength="2" maxlength="80"></div></div><div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="submit">' + esc(t("save")) + "</button></div></form></dialog>" +
+        '<dialog class="modal" id="rotate-modal" aria-labelledby="rot-t"><div class="modal-head"><h2 id="rot-t">' + esc(t("rotateTitle")) + '</h2></div><div class="modal-body"><p class="muted">' + esc(t("rotateBody", { code: state.joinCode ? state.joinCode.code : "" })) + '</p></div><div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="button" data-action="confirm-rotate">' + esc(t("rotate")) + "</button></div></dialog>"
+      : "";
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("people")) + "</div><h1>" + esc(t("peopleHead")) + '</h1><p class="sub">' + esc(company.name) + " · " + esc(memberLabel(company.member_count)) + "</p></div>" +
+      (isOwner ? '<div class="page-actions"><button class="btn btn-secondary" type="button" data-action="open-rename">' + icon("i-pencil") + " " + esc(t("editName")) + "</button></div>" : "") +
+      "</div><div class=\"stack-lg\">" + codeBlock +
+      '<section aria-labelledby="h-mem"><div class="card-head"><h2 class="card-title" id="h-mem">' + esc(t("membersTitle")) + '</h2><span class="faint" style="font-size:var(--fd-text-sm)">' + esc(t("cap", { n: company.member_count })) + "</span></div>" +
+      desktop + mobile + "</section><div class=\"grid-2 even\">" + transfer + leave + "</div>" + danger + "</div>"
+    );
+  }
+
+  function renderSettings() {
+    var list = state.companies
+      .map(function (company) {
+        var leave = company.role === "owner"
+          ? '<a class="btn btn-secondary btn-sm" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + esc(t("transferGo")) + "</a>"
+          : '<button class="btn btn-secondary btn-sm" type="button" data-action="leave-company" data-id="' + esc(company.id) + '" data-name="' + esc(company.name) + '">' + esc(t("leave")) + "</button>";
+        return '<div class="row" style="padding:12px 0;border-top:1px solid var(--fd-border)"><div><strong>' + esc(company.name) + "</strong><div>" + roleBadge(company.role) + "</div></div>" + leave + "</div>";
+      })
+      .join("");
+    return (
+      '<div class="page-head"><div><div class="eyebrow">FirmaDesk</div><h1>' + esc(t("settingsTitle")) + '</h1><p class="sub">' + esc(t("settingsLead")) + "</p></div></div>" +
+      '<div class="stack-lg" style="max-width:560px">' +
+      '<form class="card card-pad" data-form="profile" style="display:grid;gap:16px"><h2 class="card-title">' + esc(t("displayName")) + "</h2>" +
+      '<div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="field"><label for="settings-name">' + esc(t("displayName")) + '</label><input class="input" id="settings-name" value="' + esc(state.user.display_name) + '" required minlength="2" maxlength="40"></div>' +
+      '<div class="field"><span class="label">' + esc(t("language")) + "</span>" + langToggle() + "</div>" +
+      '<button class="btn btn-primary" type="submit">' + esc(t("save")) + "</button></form>" +
+      '<form class="card card-pad" data-form="password" style="display:grid;gap:16px"><h2 class="card-title">' + esc(t("changePassword")) + "</h2>" +
+      '<div class="field"><label for="current-password">' + esc(t("currentPassword")) + '</label><input class="input" id="current-password" type="password" autocomplete="current-password" required></div>' +
+      '<div class="field"><label for="new-password">' + esc(t("newPassword")) + '</label><input class="input" id="new-password" type="password" autocomplete="new-password" required minlength="8" maxlength="200"></div>' +
+      '<button class="btn btn-secondary" type="submit">' + esc(t("changePassword")) + "</button></form>" +
+      '<section class="card card-pad"><h2 class="card-title">' + esc(t("memberships")) + "</h2>" +
+      (list || '<p class="muted" style="margin-top:8px">' + esc(t("noMemberships")) + "</p>") +
+      "</section>" +
+      '<button class="btn btn-ghost" type="button" data-action="logout">' + icon("i-logout", "icon-sm") + " " + esc(t("logout")) + "</button></div>"
+    );
+  }
+
+  function showError(message) {
+    var box = document.getElementById("form-error");
+    if (box) {
+      box.hidden = false;
+      box.textContent = message;
+      return;
+    }
+    state.flash = message;
+    state.flashKind = "error";
+    render();
+  }
+
+  function openDialog(id) {
+    var dialog = document.getElementById(id);
+    if (dialog && dialog.showModal) dialog.showModal();
+  }
+
+  function closeDialogs() {
+    document.querySelectorAll("dialog[open]").forEach(function (dialog) {
+      dialog.close();
+    });
+  }
+
+  function ask(title, body, yesLabel, pending) {
+    state.pending = pending;
+    document.getElementById("confirm-title").textContent = title;
+    document.getElementById("confirm-body").textContent = body;
+    var yes = document.getElementById("confirm-yes");
+    yes.textContent = yesLabel;
+    yes.className = pending.danger === false ? "btn btn-primary" : "btn btn-danger";
+    openDialog("confirm-modal");
+  }
+
+  async function copyCode(code, button) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(code);
+      else throw new Error("no clipboard");
+    } catch (err) {
+      var area = document.createElement("textarea");
+      area.value = code;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    var label = button.querySelector("[data-copy-label]");
+    if (!label) return;
+    var previous = label.textContent;
+    label.textContent = t("copied");
+    setTimeout(function () {
+      if (label.textContent === t("copied")) label.textContent = previous;
+    }, 1600);
+  }
+
+  async function onSubmit(event) {
+    var form = event.target.closest("form[data-form]");
+    if (!form) return;
+    event.preventDefault();
+    var kind = form.getAttribute("data-form");
+    var data = new FormData(form);
+    try {
+      if (kind === "signin") {
+        var logged = await FirmaDeskApi.post("/api/login", { email: data.get("email"), password: data.get("password") });
+        acceptSession(logged);
+        location.hash = "#/home";
+      } else if (kind === "signup") {
+        var created = await FirmaDeskApi.post("/api/register", {
+          email: data.get("email"),
+          password: data.get("password"),
+          display_name: data.get("display_name"),
+          language: state.signupLang || FirmaDeskI18n.lang(),
+        });
+        acceptSession(created);
+        location.hash = "#/home";
+      } else if (kind === "create") {
+        var made = await FirmaDeskApi.post("/api/companies", { name: data.get("name") });
+        localStorage.setItem("firmadesk.currentCompany.v1", made.company.id);
+        location.hash = "#/companies/" + encodeURIComponent(made.company.id);
+      } else if (kind === "preview") {
+        var code = String(data.get("code") || "");
+        var preview = await FirmaDeskApi.post("/api/joins/preview", { code: code });
+        state.preview = {
+          company_name: preview.company_name,
+          owner_display_name: preview.owner_display_name,
+          member_count: preview.member_count,
+          code: code,
+        };
+        state.flash = "";
+        render();
+      } else if (kind === "rename") {
+        await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id), { name: data.get("name") || document.getElementById("rename-name").value });
+        state.flash = t("saved");
+        state.flashKind = "info";
+        await navigate();
+      } else if (kind === "delete") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id), { confirm_name: document.getElementById("confirm-name").value });
+        localStorage.removeItem("firmadesk.currentCompany.v1");
+        location.hash = "#/home";
+      } else if (kind === "profile") {
+        var updated = await FirmaDeskApi.patch("/api/me", { display_name: document.getElementById("settings-name").value });
+        state.user = updated.user;
+        persistUser();
+        state.flash = t("saved");
+        state.flashKind = "info";
+        render();
+      } else if (kind === "password") {
+        await FirmaDeskApi.patch("/api/me", {
+          current_password: document.getElementById("current-password").value,
+          password: document.getElementById("new-password").value,
+        });
+        form.reset();
+        state.flash = t("saved");
+        state.flashKind = "info";
+        render();
+      }
+    } catch (err) {
+      if (err.status === 401 && kind !== "signin" && kind !== "password") return signedOut();
+      showError(errText(err));
+    }
+  }
+
+  function acceptSession(payload) {
+    state.user = payload.user;
+    FirmaDeskAuth.save({
+      token: payload.token,
+      email: payload.user.email,
+      display_name: payload.user.display_name,
+      language: payload.user.language,
+    });
+    FirmaDeskI18n.set(payload.user.language || "hu");
+    state.signupLang = FirmaDeskI18n.lang();
+  }
+
+  function persistUser() {
+    var session = FirmaDeskAuth.load();
+    if (!session || !state.user) return;
+    FirmaDeskAuth.save({
+      token: session.token,
+      email: state.user.email,
+      display_name: state.user.display_name,
+      language: state.user.language,
+    });
+  }
+
+  async function setLanguage(next) {
+    var kept = {};
+    document.querySelectorAll("input").forEach(function (el) {
+      if (el.id) kept[el.id] = el.value;
+    });
+    FirmaDeskI18n.set(next);
+    state.signupLang = next;
+    if (state.user) {
+      try {
+        var updated = await FirmaDeskApi.patch("/api/me", { language: next });
+        state.user = updated.user;
+        persistUser();
+      } catch (err) {
+        if (err.status === 401) return signedOut();
+        state.flash = errText(err);
+        state.flashKind = "error";
+      }
+    }
+    render();
+    Object.keys(kept).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.value = kept[id];
+    });
+  }
+
+  async function onClick(event) {
+    var signupLang = event.target.closest("[data-signup-lang]");
+    if (signupLang) {
+      state.signupLang = signupLang.getAttribute("data-signup-lang");
+      document.querySelectorAll("[data-signup-lang]").forEach(function (btn) {
+        btn.setAttribute("aria-pressed", btn.getAttribute("data-signup-lang") === state.signupLang ? "true" : "false");
+      });
+      return;
+    }
+    var langBtn = event.target.closest("[data-lang]");
+    if (langBtn) {
+      event.preventDefault();
+      await setLanguage(langBtn.getAttribute("data-lang"));
+      return;
+    }
+    var actionEl = event.target.closest("[data-action]");
+    if (!actionEl) return;
+    var action = actionEl.getAttribute("data-action");
+    if (action === "close") {
+      closeDialogs();
+      return;
+    }
+    if (action === "switcher") openDialog("switch-modal");
+    else if (action === "more") openDialog("more-modal");
+    else if (action === "copy") await copyCode(actionEl.getAttribute("data-code"), actionEl);
+    else if (action === "logout") await logout();
+    else if (action === "open-rename") openDialog("rename-modal");
+    else if (action === "open-delete") openDialog("delete-modal");
+    else if (action === "open-rotate") openDialog("rotate-modal");
+    else if (action === "open-transfer") {
+      var select = document.getElementById("transfer-user");
+      if (!select || !select.value) return;
+      var chosen = state.members.find(function (member) { return member.user_id === select.value; });
+      ask(t("transferConfirmTitle"), t("transferConfirmBody", { name: chosen ? chosen.display_name : "" }), t("transferConfirm"), {
+        type: "transfer",
+        userId: select.value,
+        danger: false,
+      });
+    } else if (action === "confirm-rotate") {
+      closeDialogs();
+      try {
+        await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/join-code/rotate");
+        state.flash = t("saved");
+        state.flashKind = "info";
+        await navigate();
+      } catch (err) {
+        showError(errText(err));
+      }
+    } else if (action === "confirm-join") {
+      try {
+        var typed = document.getElementById("join-code");
+        var joinCode = typed ? typed.value : state.preview.code;
+        var joined = await FirmaDeskApi.post("/api/joins", { code: joinCode });
+        state.preview = null;
+        localStorage.setItem("firmadesk.currentCompany.v1", joined.company.id);
+        location.hash = "#/companies/" + encodeURIComponent(joined.company.id);
+      } catch (err) {
+        showError(errText(err));
+      }
+    } else if (action === "remove") {
+      ask(t("removeTitle"), t("removeBody", { name: actionEl.getAttribute("data-name") }), t("remove"), {
+        type: "remove",
+        userId: actionEl.getAttribute("data-user"),
+      });
+    } else if (action === "leave" || action === "leave-company") {
+      var id = action === "leave" ? state.company && state.company.id : actionEl.getAttribute("data-id");
+      var name = action === "leave" ? state.company && state.company.name : actionEl.getAttribute("data-name");
+      var role = action === "leave" ? state.company.role : (state.companies.find(function (c) { return c.id === id; }) || {}).role;
+      if (role === "owner") {
+        showError(t("leaveOwner"));
+        return;
+      }
+      ask(t("leaveConfirmTitle"), t("leaveBody"), t("leave"), { type: "leave", id: id, name: name });
+    } else if (action === "confirm-yes") {
+      await runPending();
+    }
+  }
+
+  async function runPending() {
+    var pending = state.pending;
+    if (!pending) return;
+    closeDialogs();
+    try {
+      if (pending.type === "remove") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/members/" + encodeURIComponent(pending.userId));
+      } else if (pending.type === "leave") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(pending.id) + "/members/" + encodeURIComponent(state.user.id));
+        if (localStorage.getItem("firmadesk.currentCompany.v1") === pending.id) localStorage.removeItem("firmadesk.currentCompany.v1");
+        location.hash = "#/home";
+        return;
+      } else if (pending.type === "transfer") {
+        await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/transfer", { new_owner_user_id: pending.userId });
+      }
+      state.flash = t("saved");
+      state.flashKind = "info";
+      await navigate();
+    } catch (err) {
+      if (err.status === 401) return signedOut();
+      showError(errText(err));
+    }
+  }
+
+  async function onChange(event) {
+    var select = event.target.closest("select[data-action='role']");
+    if (!select || !state.company) return;
+    try {
+      await FirmaDeskApi.patch(
+        "/api/companies/" + encodeURIComponent(state.company.id) + "/members/" + encodeURIComponent(select.getAttribute("data-user")),
+        { role: select.value },
+      );
+      state.flash = t("saved");
+      state.flashKind = "info";
+      await navigate();
+    } catch (err) {
+      showError(errText(err));
+      await navigate();
+    }
+  }
+
+  function onInput(event) {
+    if (event.target && event.target.id === "confirm-name") {
+      var button = document.getElementById("confirm-delete");
+      if (button && state.company) button.disabled = event.target.value !== state.company.name;
+    }
+  }
+
+  async function logout() {
+    var session = FirmaDeskAuth.load();
+    try {
+      if (session) await FirmaDeskApi.post("/api/logout");
+    } catch (err) {
+      /* local sign-out still proceeds */
+    }
+    signedOut();
+  }
+
+  document.addEventListener("click", function (event) {
+    onClick(event);
+  });
+  document.addEventListener("submit", function (event) {
+    onSubmit(event);
+  });
+  document.addEventListener("change", function (event) {
+    onChange(event);
+  });
+  document.addEventListener("input", function (event) {
+    onInput(event);
+  });
+  window.addEventListener("hashchange", function () {
+    navigate();
+  });
+
+  async function boot() {
+    FirmaDeskI18n.init();
+    state.signupLang = FirmaDeskI18n.lang();
+    var session = FirmaDeskAuth.load();
+    if (session) {
+      try {
+        var me = await FirmaDeskApi.get("/api/me");
+        state.user = me.user;
+        FirmaDeskI18n.set(me.user.language || "hu");
+        state.signupLang = FirmaDeskI18n.lang();
+        persistUser();
+      } catch (err) {
+        if (err.status === 401) FirmaDeskAuth.clear();
+        else {
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
+    }
+    if (!location.hash) location.hash = state.user ? "#/home" : "#/signin";
+    else await navigate();
+  }
+
+  boot();
+})();

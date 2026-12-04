@@ -1,0 +1,19 @@
+{
+  "name": "firmadesk-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types --include-runtime false",
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test src/*.test.ts",
+    "migrate:local": "wrangler d1 migrations apply firmadesk-db --local",
+    "migrate:remote": "wrangler d1 migrations apply firmadesk-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
+  }
+}

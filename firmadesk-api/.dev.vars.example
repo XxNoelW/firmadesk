@@ -1,0 +1,7 @@
+# 32 random bytes, hex-encoded (64 hex characters). Required to create or rotate a join code.
+# Generate: openssl rand -hex 32
+# Copy this file to .dev.vars and paste the value. Do not commit .dev.vars.
+JOIN_CODE_KEY=
+
+# Optional. Phase 1 does not send mail (D5 deferred). Leave unset.
+# AGENTMAIL_API_KEY=
