@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Non-interactive Phase 1 deploy. Requires CLOUDFLARE_API_TOKEN and JOIN_CODE_KEY.
-# Does not apply migrations/0002_ai.sql. See DEPLOY.md.
+# Non-interactive deploy. Requires CLOUDFLARE_API_TOKEN and JOIN_CODE_KEY.
+# Applies every migrations/*.sql except 0002_ai.sql (Phase 4). See DEPLOY.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,46 +27,43 @@ if grep -q "$PLACEHOLDER" wrangler.jsonc; then
 fi
 
 mkdir -p /tmp/firmadesk-deploy
+mig_out=/tmp/firmadesk-deploy/mig.json
+mig_err=/tmp/firmadesk-deploy/mig.err
 set +e
-npx wrangler d1 execute firmadesk-db --remote --json --command "SELECT name FROM d1_migrations WHERE name = '0001_init.sql';" \
-  >/tmp/firmadesk-deploy/mig.json 2>/tmp/firmadesk-deploy/mig.err
-mig_status=$?
+npx wrangler d1 execute firmadesk-db --remote --json --command "SELECT name FROM d1_migrations ORDER BY id;" >"$mig_out" 2>"$mig_err"
 set -e
+# The missing-table error is JSON on stdout when --json is set, not stderr.
+python3 scripts/read_applied_migrations.py "$mig_out" "$mig_err" > /tmp/firmadesk-deploy/names.txt
+mapfile -t applied < /tmp/firmadesk-deploy/names.txt
 
-applied="no"
-if [[ "$mig_status" -eq 0 ]]; then
-  applied="$(python3 - <<'PY'
-import json
-raw = open("/tmp/firmadesk-deploy/mig.json", encoding="utf-8").read()
-start = raw.find("[")
-if start < 0:
-    start = raw.find("{")
-data = json.loads(raw[start:])
-rows = data if isinstance(data, list) else [data]
-found = False
-for item in rows:
-    for row in item.get("results") or []:
-        if row.get("name") == "0001_init.sql":
-            found = True
-print("yes" if found else "no")
-PY
-)"
-else
-  if ! grep -qi "no such table" /tmp/firmadesk-deploy/mig.err; then
-    echo "Could not read d1_migrations:" >&2
-    cat /tmp/firmadesk-deploy/mig.err >&2
-    exit 1
+is_applied() {
+  local name="$1"
+  local item
+  for item in "${applied[@]}"; do
+    if [[ "$item" == "$name" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+shopt -s nullglob
+mapfile -t files < <(printf '%s\n' migrations/*.sql | sort)
+for file in "${files[@]}"; do
+  base="$(basename "$file")"
+  if [[ "$base" == "0002_ai.sql" ]]; then
+    echo "Skipping $base until Phase 4."
+    continue
   fi
-fi
-
-if [[ "$applied" != "yes" ]]; then
-  echo "Applying migrations/0001_init.sql only (Phase 4 file 0002_ai.sql stays unapplied)..."
-  npx wrangler d1 execute firmadesk-db --remote --yes --file=./migrations/0001_init.sql
+  if is_applied "$base"; then
+    echo "$base is already recorded in d1_migrations."
+    continue
+  fi
+  echo "Applying $base..."
+  npx wrangler d1 execute firmadesk-db --remote --yes --file="./$file"
   npx wrangler d1 execute firmadesk-db --remote --yes --command \
-    "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('0001_init.sql');"
-else
-  echo "0001_init.sql is already recorded in d1_migrations."
-fi
+    "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT OR IGNORE INTO d1_migrations (name) VALUES ('${base//\'/\'\'}');"
+done
 
 echo "Uploading JOIN_CODE_KEY (value is not printed)..."
 printf '%s' "$JOIN_CODE_KEY" | npx wrangler secret put JOIN_CODE_KEY
@@ -76,11 +73,11 @@ npx wrangler deploy
 
 cat <<'EOF'
 
-Phase 1 deploy finished.
+Deploy finished.
 If the printed workers.dev host is not
   https://firmadesk-api.knoel99-morcik.workers.dev
 change the single PROD_API constant in js/auth.js and redeploy the static site.
-Do not run `npm run migrate:remote` until Phase 4: that command also applies migrations/0002_ai.sql.
+0002_ai.sql is not applied. Run `npx wrangler d1 migrations apply firmadesk-db --remote --force` in Phase 4.
 GitHub Pages: Settings → Pages → Deploy from branch → main → / (root).
 Site: https://xxnoelw.github.io/firmadesk/
 EOF

@@ -34,3 +34,38 @@ export function addDaysIso(iso: string, days: number): string {
   utc.setUTCDate(utc.getUTCDate() + days);
   return `${utc.getUTCFullYear()}-${pad2(utc.getUTCMonth() + 1)}-${pad2(utc.getUTCDate())}`;
 }
+
+export function addYearsIso(iso: string, years: number): string {
+  const [year, month, day] = iso.split("-").map((part) => Number(part));
+  const nextYear = year! + years;
+  const last = new Date(Date.UTC(nextYear, month!, 0)).getUTCDate();
+  return `${nextYear}-${pad2(month!)}-${pad2(Math.min(day!, last))}`;
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isRealDate(iso: string): boolean {
+  if (!DATE_RE.test(iso)) return false;
+  const [year, month, day] = iso.split("-").map((part) => Number(part));
+  const utc = new Date(Date.UTC(year!, month! - 1, day!));
+  return utc.getUTCFullYear() === year && utc.getUTCMonth() === month! - 1 && utc.getUTCDate() === day;
+}
+
+/** Entry dates may be at most one Budapest day in the future and ten years in the past. */
+export function entryDateAllowed(iso: string, todayIso: string): boolean {
+  if (!isRealDate(iso) || !isRealDate(todayIso)) return false;
+  return iso >= addYearsIso(todayIso, -10) && iso <= addDaysIso(todayIso, 1);
+}
+
+export function last12Months(today: Ymd): string[] {
+  const months: string[] = [];
+  let year = today.year;
+  let month = today.month;
+  for (let i = 0; i < 12; i++) {
+    months.push(`${year}-${pad2(month)}`);
+    const prev = previousMonth(year, month);
+    year = prev.year;
+    month = prev.month;
+  }
+  return months.reverse();
+}

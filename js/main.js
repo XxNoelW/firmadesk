@@ -14,6 +14,15 @@
     signupLang: "hu",
     pending: null,
     routeKey: "",
+    analytics: null,
+    ledger: null,
+    moneyRange: "this_month",
+    moneyType: "",
+    moneyCategory: "",
+    moneyOffset: 0,
+    moneyFrom: "",
+    moneyTo: "",
+    editingTx: null,
   };
   var navGen = 0;
 
@@ -93,6 +102,15 @@
     );
   }
 
+  function queueFlash(message) {
+    try {
+      sessionStorage.setItem("firmadesk.flash", message);
+    } catch (err) {
+      state.flash = message;
+      state.flashKind = "info";
+    }
+  }
+
   function flashHtml() {
     if (!state.flash) return "";
     var kind = state.flashKind === "error" ? " error" : " info";
@@ -131,7 +149,8 @@
     if (head === "companies" && parts[1]) {
       var sub = parts[2] || "";
       if (sub === "people") return { name: "people", id: parts[1] };
-      if (sub === "money" || sub === "tasks" || sub === "chat") return { name: "soon", id: parts[1], section: sub };
+      if (sub === "money") return { name: "money", id: parts[1] };
+      if (sub === "tasks" || sub === "chat") return { name: "soon", id: parts[1], section: sub };
       if (!sub) return { name: "company", id: parts[1] };
     }
     return { name: state.user ? "home" : "signin" };
@@ -161,6 +180,8 @@
       location.hash = "#/companies/" + encodeURIComponent(route.id);
       return;
     }
+    state.flash = "";
+    state.flashKind = "info";
     try {
       var stored = sessionStorage.getItem("firmadesk.flash");
       if (stored) {
@@ -190,6 +211,15 @@
         state.company = detail.company;
         state.home = detail.home || {};
         localStorage.setItem("firmadesk.currentCompany.v1", route.id);
+        if (route.name === "money" && state.company.role === "worker") {
+          try {
+            sessionStorage.setItem("firmadesk.flash", t("workerMoney"));
+          } catch (err) {
+            state.flash = t("workerMoney");
+          }
+          location.hash = "#/companies/" + encodeURIComponent(route.id);
+          return;
+        }
       } catch (err) {
         if (gen !== navGen) return;
         if (err.status === 401) return signedOut();
@@ -215,6 +245,16 @@
           state.flashKind = "error";
         }
       }
+      if (route.name === "money") {
+        try {
+          await loadMoney(route.id);
+          if (gen !== navGen) return;
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
     } else {
       state.company = null;
       state.home = null;
@@ -223,6 +263,24 @@
     }
     if (gen !== navGen) return;
     render();
+  }
+
+  async function loadMoney(id) {
+    var analyticsQuery = new URLSearchParams();
+    analyticsQuery.set("range", state.moneyRange);
+    if (state.moneyRange === "custom" && state.moneyFrom && state.moneyTo) {
+      analyticsQuery.set("from", state.moneyFrom);
+      analyticsQuery.set("to", state.moneyTo);
+    }
+    state.analytics = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/analytics?" + analyticsQuery.toString());
+    var ledgerQuery = new URLSearchParams();
+    if (state.analytics.from) ledgerQuery.set("from", state.analytics.from);
+    if (state.analytics.to) ledgerQuery.set("to", state.analytics.to);
+    if (state.moneyType) ledgerQuery.set("type", state.moneyType);
+    if (state.moneyCategory) ledgerQuery.set("category", state.moneyCategory);
+    ledgerQuery.set("limit", "50");
+    ledgerQuery.set("offset", String(state.moneyOffset || 0));
+    state.ledger = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/transactions?" + ledgerQuery.toString());
   }
 
   function signedOut() {
@@ -239,6 +297,7 @@
     document.documentElement.lang = FirmaDeskI18n.lang();
     var route = state.route;
     var titles = {
+      money: "app.moneyTitle",
       signin: "app.signinTitle",
       signup: "app.signupTitle",
       home: "app.homeTitle",
@@ -314,9 +373,11 @@
 
   function renderShell(route) {
     var company = currentCompany();
-    var active = route.name === "people" ? "people" : route.name === "settings" ? "more" : "home";
+    var canMoney = company && company.role !== "worker";
+    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "settings" ? "more" : "home";
     var homeHref = company ? "#/companies/" + encodeURIComponent(company.id) : "#/home";
     var peopleHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/people" : "#/home";
+    var moneyHref = canMoney ? "#/companies/" + encodeURIComponent(company.id) + "/money" : "";
     var switchName = company ? company.name : t("noCompany");
     var switchMeta = company ? t("role." + company.role) + " · " + memberLabel(company.member_count) : t("pickCompany");
     var main = flashHtml();
@@ -324,6 +385,7 @@
     else if (route.name === "create") main += renderCreate();
     else if (route.name === "join") main += renderJoin();
     else if (route.name === "company") main += renderCompanyHome();
+    else if (route.name === "money") main += renderMoney();
     else if (route.name === "people") main += renderPeople();
     else if (route.name === "settings") main += renderSettings();
     return (
@@ -334,7 +396,8 @@
       '<span class="t"><span class="n">' + esc(switchName) + '</span><span class="r">' + esc(switchMeta) + "</span></span>" +
       icon("i-updown", "icon-sm faint") + "</button>" +
       '<nav class="nav" aria-label="' + esc(t("nav.company")) + '">' +
-      '<a href="' + homeHref + '"' + (active === "home" && route.name !== "home" && route.name !== "create" && route.name !== "join" && route.name !== "settings" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + homeHref + '"' + (route.name === "company" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       (company ? '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" : "") +
       "</nav>" +
       '<nav class="nav" aria-label="' + esc(t("nav.companies")) + '">' +
@@ -351,7 +414,8 @@
       langToggle() + "</header>" +
       '<main class="main" id="main">' + main + "</main></div></div>" +
       '<nav class="bottombar" aria-label="' + esc(t("nav.main")) + '">' +
-      '<a href="' + (route.name === "company" || route.name === "people" ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + (route.name === "company" || route.name === "people" || route.name === "money" ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" +
       '<button type="button" data-action="more"' + (route.name === "settings" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
       renderSwitcher(company) + renderMore(company)
@@ -450,20 +514,198 @@
     );
   }
 
+  function huf(amount, signed) {
+    var text = FirmaDeskMoney.formatAmount(amount, FirmaDeskI18n.lang());
+    if (signed && amount > 0) return "+" + text;
+    return text;
+  }
+
+  function personName(person) {
+    if (!person) return "";
+    return person.display_name || t("former");
+  }
+
+  function monthShort(ym) {
+    var bits = ym.split("-");
+    var date = new Date(Date.UTC(Number(bits[0]), Number(bits[1]) - 1, 1));
+    return new Intl.DateTimeFormat(FirmaDeskI18n.lang() === "en" ? "en-GB" : "hu-HU", {
+      month: "short",
+      timeZone: "UTC",
+    }).format(date);
+  }
+
   function renderCompanyHome() {
     var company = state.company;
     var code = state.home && state.home.join_code ? state.home.join_code.code : "";
     var card = code
       ? joinCard(code, { title: t("joinTitle"), help: t("joinHelp"), copyLabel: t("copy"), rotate: false })
       : "";
+    var money = state.home && state.home.money;
+    var figures = "";
+    if (money && company.role !== "worker") {
+      var netClass = money.this_month_net < 0 ? " neg" : "";
+      figures =
+        '<div class="stats"><div class="card stat hero"><div class="k">' + icon("i-trend", "icon-sm") + esc(t("net")) + '</div><div class="v num' + netClass + '">' + esc(huf(money.this_month_net, true)) + '</div><div class="d">' + esc(t("range.this_month")) + '</div></div>' +
+        '<div class="card stat"><div class="k">' + icon("i-coins", "icon-sm") + esc(t("cash")) + '</div><div class="v num">' + esc(huf(money.cash_position, true)) + '</div><div class="d">' + esc(t("cashHint")) + "</div></div>" +
+        '<div class="card stat"><div class="k">' + icon("i-users", "icon-sm") + esc(t("memberStat")) + '</div><div class="v num">' + esc(String(company.member_count)) + "</div></div></div>";
+    } else {
+      figures = '<div class="stats"><div class="card stat"><div class="k">' + icon("i-users", "icon-sm") + esc(t("memberStat")) + '</div><div class="v num">' + esc(String(company.member_count)) + '</div><div class="d">' + esc(memberLabel(company.member_count)) + "</div></div></div>";
+    }
     var note = company.role === "worker"
       ? '<div class="notice info" role="note">' + icon("i-info") + "<span>" + esc(t("workerMoney")) + "</span></div>"
       : "";
+    var moneyLink = company.role === "worker"
+      ? ""
+      : '<a class="btn btn-primary" href="#/companies/' + encodeURIComponent(company.id) + '/money">' + icon("i-wallet", "icon-sm") + " " + esc(t("openMoney")) + "</a>";
     return (
       '<div class="page-head"><div><div class="eyebrow">' + esc(t("home")) + "</div><h1>" + esc(t("welcome", { name: state.user.display_name })) + '</h1><p class="sub">' + esc(company.name) + " · " + roleBadge(company.role) + "</p></div>" +
-      '<div class="page-actions"><a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("peopleLink")) + "</a></div></div>" +
-      '<div class="stack-lg"><div class="stats"><div class="card stat"><div class="k">' + icon("i-users", "icon-sm") + esc(t("memberStat")) + '</div><div class="v num">' + esc(String(company.member_count)) + '</div><div class="d">' + esc(memberLabel(company.member_count)) + "</div></div></div>" +
-      note + card + "</div>"
+      '<div class="page-actions">' + moneyLink + '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("peopleLink")) + "</a></div></div>" +
+      '<div class="stack-lg">' + figures + note + card + "</div>"
+    );
+  }
+
+  function renderMoney() {
+    var company = state.company;
+    var report = state.analytics;
+    var ledger = state.ledger || { transactions: [], total: 0 };
+    if (!report) {
+      return '<div class="page-head"><h1>' + esc(t("moneyTitle")) + "</h1></div>";
+    }
+    var ranges = ["this_month", "last_month", "this_year", "all", "custom"];
+    var rangeButtons = ranges
+      .map(function (range) {
+        return '<button type="button" data-action="money-range" data-range="' + range + '" aria-pressed="' + (state.moneyRange === range) + '">' + esc(t("range." + range)) + "</button>";
+      })
+      .join("");
+    var windowLabel = report.from && report.to ? esc(report.from) + " – " + esc(report.to) : "";
+    var custom =
+      state.moneyRange === "custom"
+        ? '<div class="row"><label class="sr-only" for="money-from">' + esc(t("entryDate")) + '</label><input class="input" id="money-from" type="date" value="' + esc(state.moneyFrom) + '"><input class="input" id="money-to" type="date" value="' + esc(state.moneyTo) + '"><button class="btn btn-secondary" type="button" data-action="apply-custom">' + esc(t("save")) + "</button></div>"
+        : "";
+    var maxBar = 0;
+    report.monthly.forEach(function (month) {
+      maxBar = Math.max(maxBar, month.income, month.expense);
+    });
+    if (maxBar < 1) maxBar = 1;
+    var bars = report.monthly
+      .map(function (month, index) {
+        var current = index === report.monthly.length - 1 ? " cur" : "";
+        return '<div class="col' + current + '"><div class="pair"><span class="b inc" style="height:' + (month.income / maxBar) * 100 + '%"></span><span class="b exp" style="height:' + (month.expense / maxBar) * 100 + '%"></span></div></div>';
+      })
+      .join("");
+    var labels = report.monthly
+      .map(function (month, index) {
+        return '<span' + (index === report.monthly.length - 1 ? ' class="cur"' : "") + ">" + esc(monthShort(month.month)) + "</span>";
+      })
+      .join("");
+    var maxNet = 0;
+    report.categories.forEach(function (item) {
+      maxNet = Math.max(maxNet, Math.abs(item.net));
+    });
+    var cats = report.categories
+      .map(function (item) {
+        var width = maxNet ? Math.round((Math.abs(item.net) / maxNet) * 100) : 0;
+        return '<div class="catrow cat-' + item.category + '"><span class="cat cat-' + item.category + '"><i></i>' + esc(t("cat." + item.category)) + '</span><span class="amt num">' + esc(huf(item.net, true)) + '</span><span class="track" role="presentation"><b style="width:' + width + '%"></b></span></div>';
+      })
+      .join("");
+    var cmp = report.comparison;
+    var delta = cmp.net_delta;
+    var recent = (report.recent || [])
+      .map(function (tx) {
+        return entryRow(tx);
+      })
+      .join("");
+    var types = ["", "income", "expense"]
+      .map(function (type) {
+        var label = type ? t(type) : t("type.all");
+        return '<button type="button" data-action="money-type" data-type="' + type + '" aria-pressed="' + (state.moneyType === type) + '">' + esc(label) + "</button>";
+      })
+      .join("");
+    var catOptions = '<option value="">' + esc(t("cat.all")) + "</option>" + ["sales", "materials", "travel", "fees", "other"]
+      .map(function (category) {
+        return '<option value="' + category + '"' + (state.moneyCategory === category ? " selected" : "") + ">" + esc(t("cat." + category)) + "</option>";
+      })
+      .join("");
+    var rows = (ledger.transactions || []).map(function (tx) {
+      return ledgerRow(tx);
+    }).join("");
+    var mobileRows = (ledger.transactions || []).map(function (tx) {
+      return entryRow(tx, true);
+    }).join("");
+    var empty = ledger.total === 0
+      ? '<div class="card empty-card"><h2 class="card-title">' + esc(t("emptyLedger")) + '</h2><p class="muted">' + esc(t("emptyLedgerBody")) + '</p><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div>"
+      : "";
+    var offset = state.moneyOffset || 0;
+    var shown = (ledger.transactions || []).length;
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("money")) + "</div><h1>" + esc(t("moneyTitle")) + '</h1><p class="sub">' + esc(t("moneyLead")) + "</p></div>" +
+      '<div class="page-actions"><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div></div>" +
+      '<div class="stack-lg"><div class="toolbar"><div class="seg" role="group" aria-label="' + esc(t("range.group")) + '">' + rangeButtons + '</div><span class="faint">' + windowLabel + "</span></div>" + custom +
+      '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyDisclaimer")) + "</span></div>" +
+      '<div class="stats four"><div class="card stat hero"><div class="k">' + icon("i-trend", "icon-sm") + esc(t("net")) + '</div><div class="v num' + (report.net < 0 ? " neg" : report.net > 0 ? " pos" : "") + '">' + esc(huf(report.net, true)) + '</div><div class="d">' + esc(t("netHint")) + "</div></div>" +
+      '<div class="card stat"><div class="k">' + icon("i-down", "icon-sm") + esc(t("income")) + '</div><div class="v num pos">' + esc(huf(report.income, false)) + "</div></div>" +
+      '<div class="card stat"><div class="k">' + icon("i-up", "icon-sm") + esc(t("expense")) + '</div><div class="v num">' + esc(huf(report.expense, false)) + "</div></div>" +
+      '<div class="card stat"><div class="k">' + icon("i-coins", "icon-sm") + esc(t("cash")) + '</div><div class="v num">' + esc(huf(report.cash_position, true)) + '</div><div class="d">' + esc(t("cashHint")) + "</div></div></div>" +
+      '<div class="grid-2"><section class="card card-pad" aria-labelledby="h-12"><div class="card-head"><h2 class="card-title" id="h-12">' + esc(t("chartTitle")) + '</h2><div class="legend"><span><i style="background:var(--fd-accent)"></i>' + esc(t("income")) + '</span><span><i style="background:var(--fd-border-strong)"></i>' + esc(t("expense")) + '</span></div></div>' +
+      '<div class="bars" role="img" aria-label="' + esc(t("chartSummary")) + '">' + bars + '</div><div class="bar-labels" aria-hidden="true">' + labels + "</div></section>" +
+      '<section class="card card-pad" aria-labelledby="h-cmp"><div class="card-head"><h2 class="card-title" id="h-cmp">' + esc(t("compareTitle")) + "</h2></div>" +
+      '<div class="cmp"><span></span><span class="h">' + esc(monthShort(cmp.this_month.from.slice(0, 7))) + '</span><span class="h">' + esc(monthShort(cmp.last_month.from.slice(0, 7))) + "</span>" +
+      '<span class="l">' + esc(t("income")) + '</span><span class="v num">' + esc(huf(cmp.this_month.income, false)) + '</span><span class="v num faint">' + esc(huf(cmp.last_month.income, false)) + "</span><hr>" +
+      '<span class="l">' + esc(t("expense")) + '</span><span class="v num">' + esc(huf(cmp.this_month.expense, false)) + '</span><span class="v num faint">' + esc(huf(cmp.last_month.expense, false)) + "</span><hr>" +
+      '<span class="l">' + esc(t("net")) + '</span><span class="v num">' + esc(huf(cmp.this_month.net, true)) + '</span><span class="v num faint">' + esc(huf(cmp.last_month.net, true)) + "</span></div>" +
+      '<div style="margin-top:16px"><span class="delta' + (delta < 0 ? " down" : "") + '">' + esc(huf(delta, true)) + "</span> <span class=\"faint\">" + esc(t("deltaHint")) + "</span></div></section></div>" +
+      '<div class="grid-2 rev"><section class="card card-pad" aria-labelledby="h-cat"><div class="card-head"><h2 class="card-title" id="h-cat">' + esc(t("categories")) + "</h2></div>" + cats + "</section>" +
+      '<section aria-labelledby="h-recent"><div class="card-head"><h2 class="card-title" id="h-recent">' + esc(t("recent")) + '</h2><a class="btn btn-ghost btn-sm" href="#ledger">' + esc(t("allEntries")) + "</a></div><div class=\"table-wrap\"><div class=\"entry-list\">" + (recent || "") + "</div></div></section></div>" +
+      '<section id="ledger" aria-labelledby="h-ledger"><div class="page-head"><div><h2 id="h-ledger">' + esc(t("ledgerTitle")) + '</h2><p class="sub">' + esc(t("ledgerLead")) + "</p></div></div>" +
+      '<div class="toolbar"><div class="seg" role="group" aria-label="' + esc(t("col.type")) + '">' + types + '</div><label class="sr-only" for="money-cat">' + esc(t("category")) + '</label><select class="select" id="money-cat" data-action="money-category" style="width:auto;min-width:200px">' + catOptions + "</select></div>" +
+      empty +
+      (ledger.total ? '<div class="table-wrap only-desktop"><table class="table"><caption class="sr-only">' + esc(t("ledgerTitle")) + "</caption><thead><tr><th scope=\"col\">" + esc(t("col.date")) + "</th><th scope=\"col\">" + esc(t("col.type")) + "</th><th scope=\"col\">" + esc(t("col.category")) + "</th><th scope=\"col\">" + esc(t("col.note")) + "</th><th scope=\"col\">" + esc(t("col.by")) + '</th><th scope="col" class="r">' + esc(t("col.amount")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+        '<div class="table-wrap only-mobile"><div class="entry-list">' + mobileRows + "</div></div>" +
+        '<div class="pager"><span>' + esc(t("entries", { n: ledger.total })) + '</span><div style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" type="button" data-action="money-page" data-offset="' + Math.max(0, offset - 50) + '"' + (offset === 0 ? " disabled" : "") + ">" + esc(t("prev")) + '</button><button class="btn btn-secondary btn-sm" type="button" data-action="money-page" data-offset="' + (offset + 50) + '"' + (offset + shown >= ledger.total ? " disabled" : "") + ">" + esc(t("next")) + "</button></div></div>" : "") +
+      '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyDisclaimer")) + "</span></div></section></div>" +
+      entryModal()
+    );
+  }
+
+  function entryRow(tx, withActions) {
+    var signed = tx.type === "income" ? huf(tx.amount, true) : huf(-tx.amount, true);
+    var cls = tx.type === "income" ? "in" : "out";
+    var actions = withActions
+      ? '<span class="a2"><button class="btn btn-ghost icon-btn sm" type="button" data-action="edit-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("edit")) + '">' + icon("i-pencil", "icon-sm") + '</button><button class="btn btn-ghost icon-btn sm" type="button" data-action="delete-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("deleteEntry")) + '">' + icon("i-trash", "icon-sm") + "</button></span>"
+      : "";
+    return '<div class="entry ' + cls + '"><span class="ico">' + icon(tx.type === "income" ? "i-down" : "i-up") + '</span><span class="t">' + esc(tx.note || t("cat." + tx.category)) + '</span><span class="a num">' + esc(signed) + '</span><span class="m">' + esc(tx.entry_date) + " · " + esc(t("cat." + tx.category)) + "</span>" + actions + "</div>";
+  }
+
+  function ledgerRow(tx) {
+    var signed = tx.type === "income" ? huf(tx.amount, true) : huf(-tx.amount, true);
+    return "<tr><td class=\"num\">" + esc(tx.entry_date) + "</td><td>" + roleish(tx.type) + '</td><td><span class="cat cat-' + tx.category + '"><i></i>' + esc(t("cat." + tx.category)) + "</span></td><td>" + esc(tx.note || "") + "</td><td>" + esc(personName(tx.created_by)) + '</td><td class="r amt num">' + esc(signed) + '</td><td class="r"><div class="row-actions"><button class="btn btn-ghost icon-btn sm" type="button" data-action="edit-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("edit")) + '">' + icon("i-pencil", "icon-sm") + '</button><button class="btn btn-ghost icon-btn sm" type="button" data-action="delete-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("deleteEntry")) + '">' + icon("i-trash", "icon-sm") + "</button></div></td></tr>";
+  }
+
+  function roleish(type) {
+    return '<span class="badge badge-' + (type === "income" ? "income" : "expense") + '">' + esc(t(type)) + "</span>";
+  }
+
+  function entryModal() {
+    var tx = state.editingTx;
+    var type = tx ? tx.type : "income";
+    var today = FirmaDeskDates.budapestParts(new Date()).iso;
+    var category = tx ? tx.category : type === "income" ? "sales" : "materials";
+    var options = ["sales", "materials", "travel", "fees", "other"]
+      .map(function (item) {
+        return '<option value="' + item + '"' + (item === category ? " selected" : "") + ">" + esc(t("cat." + item)) + "</option>";
+      })
+      .join("");
+    return (
+      '<dialog class="modal" id="entry-modal" aria-labelledby="entry-title"><form data-form="entry"><div class="modal-head"><h2 id="entry-title">' + esc(tx ? t("editEntry") : t("addEntry")) + '</h2><button class="btn btn-ghost icon-btn sm" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
+      '<div class="modal-body"><div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="seg-type" role="radiogroup" aria-label="' + esc(t("col.type")) + '">' +
+      '<label><input type="radio" name="entry-type" value="income"' + (type === "income" ? " checked" : "") + "><span>" + icon("i-down", "icon-sm") + " " + esc(t("income")) + "</span></label>" +
+      '<label><input type="radio" name="entry-type" value="expense"' + (type === "expense" ? " checked" : "") + "><span>" + icon("i-up", "icon-sm") + " " + esc(t("expense")) + "</span></label></div>" +
+      '<div class="form-grid cols-2"><div class="field"><label for="entry-amount">' + esc(t("amount")) + '</label><div class="input-affix"><input class="input num" id="entry-amount" inputmode="numeric" value="' + (tx ? esc(String(tx.amount)) : "") + '"><span class="affix">Ft</span></div></div>' +
+      '<div class="field"><label for="entry-date">' + esc(t("entryDate")) + '</label><input class="input" id="entry-date" type="date" value="' + esc(tx ? tx.entry_date : today) + '"></div></div>' +
+      '<div class="field"><label for="entry-category">' + esc(t("category")) + '</label><select class="select" id="entry-category">' + options + "</select></div>" +
+      '<div class="field"><label for="entry-note">' + esc(t("note")) + ' <span class="faint">' + esc(t("noteOptional")) + '</span></label><input class="input" id="entry-note" maxlength="500" value="' + esc(tx && tx.note ? tx.note : "") + '" placeholder="' + esc(t("notePh")) + '"></div></div>' +
+      '<div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="submit">' + esc(t("save")) + "</button></div></form></dialog>"
     );
   }
 
@@ -700,8 +942,7 @@
         render();
       } else if (kind === "rename") {
         await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id), { name: data.get("name") || document.getElementById("rename-name").value });
-        state.flash = t("saved");
-        state.flashKind = "info";
+        queueFlash(t("saved"));
         await navigate();
       } else if (kind === "delete") {
         await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id), { confirm_name: document.getElementById("confirm-name").value });
@@ -714,6 +955,29 @@
         state.flash = t("saved");
         state.flashKind = "info";
         render();
+      } else if (kind === "entry") {
+        var rawAmount = String(document.getElementById("entry-amount").value || "").replace(/[\s\u00a0\u202f]/g, "");
+        if (!/^\d+$/.test(rawAmount)) {
+          showError(t("err.invalid_amount"));
+          return;
+        }
+        var chosen = document.querySelector('input[name="entry-type"]:checked');
+        var payload = {
+          type: chosen ? chosen.value : "expense",
+          amount: Number(rawAmount),
+          entry_date: document.getElementById("entry-date").value,
+          category: document.getElementById("entry-category").value,
+          note: document.getElementById("entry-note").value,
+        };
+        var companyId = state.company.id;
+        if (state.editingTx) {
+          await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(companyId) + "/transactions/" + encodeURIComponent(state.editingTx.id), payload);
+        } else {
+          await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(companyId) + "/transactions", payload);
+        }
+        state.editingTx = null;
+        queueFlash(t("saved"));
+        await navigate();
       } else if (kind === "password") {
         await FirmaDeskApi.patch("/api/me", {
           current_password: document.getElementById("current-password").value,
@@ -851,8 +1115,41 @@
         return;
       }
       ask(t("leaveConfirmTitle"), t("leaveBody"), t("leave"), { type: "leave", id: id, name: name });
-    } else if (action === "confirm-yes") {
+    }     else if (action === "confirm-yes") {
       await runPending();
+    } else if (action === "money-range") {
+      state.moneyRange = actionEl.getAttribute("data-range");
+      state.moneyOffset = 0;
+      if (state.moneyRange !== "custom") await reloadMoney();
+      else render();
+    } else if (action === "apply-custom") {
+      state.moneyFrom = document.getElementById("money-from").value;
+      state.moneyTo = document.getElementById("money-to").value;
+      state.moneyOffset = 0;
+      await reloadMoney();
+    } else if (action === "money-type") {
+      state.moneyType = actionEl.getAttribute("data-type") || "";
+      state.moneyOffset = 0;
+      await reloadMoney();
+    } else if (action === "money-page") {
+      if (actionEl.disabled) return;
+      state.moneyOffset = Number(actionEl.getAttribute("data-offset")) || 0;
+      await reloadMoney();
+    } else if (action === "open-entry") {
+      state.editingTx = null;
+      render();
+      openDialog("entry-modal");
+    } else if (action === "edit-entry") {
+      var id = actionEl.getAttribute("data-id");
+      var found = ((state.ledger && state.ledger.transactions) || []).concat((state.analytics && state.analytics.recent) || []).find(function (tx) {
+        return tx.id === id;
+      });
+      if (!found) return;
+      state.editingTx = found;
+      render();
+      openDialog("entry-modal");
+    } else if (action === "delete-entry") {
+      ask(t("deleteEntryTitle"), t("deleteEntryBody"), t("deleteEntry"), { type: "delete-entry", id: actionEl.getAttribute("data-id") });
     }
   }
 
@@ -868,11 +1165,12 @@
         if (localStorage.getItem("firmadesk.currentCompany.v1") === pending.id) localStorage.removeItem("firmadesk.currentCompany.v1");
         location.hash = "#/home";
         return;
+      } else if (pending.type === "delete-entry") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/transactions/" + encodeURIComponent(pending.id));
       } else if (pending.type === "transfer") {
         await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/transfer", { new_owner_user_id: pending.userId });
       }
-      state.flash = t("saved");
-      state.flashKind = "info";
+      queueFlash(t("saved"));
       await navigate();
     } catch (err) {
       if (err.status === 401) return signedOut();
@@ -880,7 +1178,24 @@
     }
   }
 
+  async function reloadMoney() {
+    try {
+      await loadMoney(state.company.id);
+      render();
+    } catch (err) {
+      if (err.status === 401) return signedOut();
+      showError(errText(err));
+    }
+  }
+
   async function onChange(event) {
+    var category = event.target.closest("select[data-action='money-category']");
+    if (category) {
+      state.moneyCategory = category.value;
+      state.moneyOffset = 0;
+      await reloadMoney();
+      return;
+    }
     var select = event.target.closest("select[data-action='role']");
     if (!select || !state.company) return;
     try {
@@ -888,8 +1203,7 @@
         "/api/companies/" + encodeURIComponent(state.company.id) + "/members/" + encodeURIComponent(select.getAttribute("data-user")),
         { role: select.value },
       );
-      state.flash = t("saved");
-      state.flashKind = "info";
+      queueFlash(t("saved"));
       await navigate();
     } catch (err) {
       showError(errText(err));

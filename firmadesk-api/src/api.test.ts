@@ -273,7 +273,12 @@ test("companies, join codes, permissions, transfer, and delete", async () => {
   assert.equal(home.status, 200);
   const homeBody = home.body?.home as Record<string, unknown>;
   assert.equal((homeBody.join_code as Record<string, unknown>).code, code);
-  assert.equal("money" in homeBody, false);
+  assert.deepEqual(homeBody.money, {
+    this_month_income: 0,
+    this_month_expense: 0,
+    this_month_net: 0,
+    cash_position: 0,
+  });
 
   const preview = await api("POST", "/api/joins/preview", { code: code.toLowerCase() }, worker.token);
   assert.equal(preview.status, 200);
