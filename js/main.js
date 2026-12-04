@@ -27,6 +27,8 @@
     taskFilter: "all",
     editingTask: null,
     doneOpen: false,
+    advisor: null,
+    aiMessages: [],
   };
   var navGen = 0;
 
@@ -155,7 +157,7 @@
       if (sub === "people") return { name: "people", id: parts[1] };
       if (sub === "money") return { name: "money", id: parts[1] };
       if (sub === "tasks") return { name: "tasks", id: parts[1] };
-      if (sub === "chat") return { name: "soon", id: parts[1], section: sub };
+      if (sub === "chat") return { name: "chat", id: parts[1] };
       if (!sub) return { name: "company", id: parts[1] };
     }
     return { name: state.user ? "home" : "signin" };
@@ -270,6 +272,16 @@
           state.flashKind = "error";
         }
       }
+      if (route.name === "chat") {
+        try {
+          await loadAdvisor(route.id);
+          if (gen !== navGen) return;
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
     } else {
       state.company = null;
       state.home = null;
@@ -305,6 +317,16 @@
     state.members = members.members || [];
   }
 
+  async function loadAdvisor(id) {
+    state.advisor = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/ai");
+    if (state.advisor && state.advisor.enabled) {
+      var thread = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/ai/messages");
+      state.aiMessages = thread.messages || [];
+    } else {
+      state.aiMessages = [];
+    }
+  }
+
   function signedOut() {
     FirmaDeskAuth.clear();
     state.user = null;
@@ -321,6 +343,7 @@
     var titles = {
       money: "app.moneyTitle",
       tasks: "app.tasksTitle",
+      chat: "app.chatTitle",
       signin: "app.signinTitle",
       signup: "app.signupTitle",
       home: "app.homeTitle",
@@ -397,11 +420,12 @@
   function renderShell(route) {
     var company = currentCompany();
     var canMoney = company && company.role !== "worker";
-    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "tasks" ? "tasks" : route.name === "settings" ? "more" : "home";
+    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "tasks" ? "tasks" : route.name === "settings" || route.name === "chat" ? "more" : "home";
     var homeHref = company ? "#/companies/" + encodeURIComponent(company.id) : "#/home";
     var peopleHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/people" : "#/home";
     var moneyHref = canMoney ? "#/companies/" + encodeURIComponent(company.id) + "/money" : "";
     var tasksHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/tasks" : "";
+    var chatHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/chat" : "";
     var openCount = route.name === "tasks" && state.tasks ? state.tasks.filter(function (task) { return task.status !== "done"; }).length : 0;
     var taskPill = openCount ? '<span class="pill">' + esc(String(openCount)) + "</span>" : "";
     var tasksNav = company
@@ -416,6 +440,7 @@
     else if (route.name === "company") main += renderCompanyHome();
       else if (route.name === "money") main += renderMoney();
       else if (route.name === "tasks") main += renderTasks();
+      else if (route.name === "chat") main += renderChat();
       else if (route.name === "people") main += renderPeople();
     else if (route.name === "settings") main += renderSettings();
     return (
@@ -430,6 +455,7 @@
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       tasksNav +
       (company ? '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" : "") +
+      (company ? '<a href="' + chatHref + '"' + (route.name === "chat" ? ' aria-current="page"' : "") + ">" + icon("i-sparkles") + "<span>" + esc(t("advisor")) + '</span><span class="new">AI</span></a>' : "") +
       "</nav>" +
       '<nav class="nav" aria-label="' + esc(t("nav.companies")) + '">' +
       '<a href="#/home"' + (route.name === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("allCompanies")) + "</span></a>" +
@@ -445,11 +471,11 @@
       langToggle() + "</header>" +
       '<main class="main" id="main">' + main + "</main></div></div>" +
       '<nav class="bottombar" aria-label="' + esc(t("nav.main")) + '">' +
-      '<a href="' + (company && (route.name === "company" || route.name === "people" || route.name === "money" || route.name === "tasks") ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + (company && (route.name === "company" || route.name === "people" || route.name === "money" || route.name === "tasks" || route.name === "chat") ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       (company ? '<a href="' + tasksHref + '"' + (route.name === "tasks" ? ' aria-current="page"' : "") + ">" + icon("i-tasks") + "<span>" + esc(t("tasks")) + "</span></a>" : "") +
       (canMoney ? "" : '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>") +
-      '<button type="button" data-action="more"' + (route.name === "settings" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
+      '<button type="button" data-action="more"' + (active === "more" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
       renderSwitcher(company) + renderMore(company)
     );
   }
@@ -479,6 +505,7 @@
     return (
       '<dialog class="modal" id="more-modal" aria-labelledby="more-title"><div class="modal-head"><h2 id="more-title">' + esc(t("menuTitle")) + '</h2><button class="btn btn-ghost icon-btn" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
       '<div class="modal-body menu-list">' +
+      (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/chat">' + icon("i-sparkles", "icon-sm") + " " + esc(t("advisor")) + "</a>" : "") +
       (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("people")) + "</a>" : "") +
       '<a class="btn btn-secondary" href="#/settings">' + icon("i-settings", "icon-sm") + " " + esc(t("settings")) + "</a>" +
       '<a class="btn btn-secondary" href="#/home">' + esc(t("allCompanies")) + "</a>" +
@@ -755,6 +782,52 @@
       '<div class="form-grid cols-2"><div class="field"><label for="task-assignee">' + esc(t("assignee")) + '</label><select class="select" id="task-assignee">' + options + '</select></div>' +
       '<div class="field"><label for="task-due">' + esc(t("due")) + '</label><input class="input" id="task-due" type="date" value="' + esc(task && task.due_date ? task.due_date : "") + '"></div></div></div>' +
       '<div class="modal-foot">' + remove + '<button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="submit">' + esc(task ? t("save") : t("createTask")) + "</button></div></form></dialog>"
+    );
+  }
+
+  function renderChat() {
+    var company = state.company;
+    var info = state.advisor;
+    if (!info) return '<div class="page-head"><h1>' + esc(t("advisorTitle")) + "</h1></div>";
+    var remaining = Number(info.remaining_today);
+    var cap = Number(info.daily_cap) || 15;
+    var used = Math.max(0, Math.min(cap, cap - remaining));
+    var messages = (state.aiMessages || [])
+      .map(function (message) {
+        var mine = message.role === "user";
+        var refused = !mine && /nem tudok tanácsot|can’t give tax/i.test(message.content);
+        var body = esc(message.content).replace(/\n/g, "<br>");
+        return (
+          '<div class="msg' + (mine ? " me" : " ai") + (refused ? " refuse" : "") + '">' +
+          (mine ? "" : '<span class="ai-avatar" aria-hidden="true">' + icon("i-sparkles", "icon-sm") + "</span>") +
+          '<div class="bubble"><p>' + body + '</p><span class="time">' + esc(formatWhen(message.created_at)) + "</span></div></div>"
+        );
+      })
+      .join("");
+    var thread = info.enabled
+      ? '<div class="chat" aria-live="polite">' + (messages || '<p class="muted">' + esc(t("advisorEmpty")) + "</p>") + "</div>"
+      : '<div class="notice" role="status">' + icon("i-info") + "<span>" + esc(company.role === "owner" ? t("advisorOffOwner") : t("advisorOff")) + "</span></div>";
+    var chips = (company.role === "worker" ? ["chip.tasks", "chip.roles"] : ["chip.cash", "chip.tasks", "chip.roles"])
+      .map(function (key) {
+        return '<button class="chip" type="button" data-action="ai-chip" data-text="' + esc(t(key)) + '">' + esc(t(key)) + "</button>";
+      })
+      .join("");
+    var composer = info.enabled
+      ? '<form class="composer" data-form="advisor"><label class="sr-only" for="ask">' + esc(t("advisorAsk")) + '</label><textarea id="ask" rows="1" maxlength="1000" placeholder="' + esc(t("advisorPh")) + '"' + (remaining <= 0 ? " disabled" : "") + '></textarea><button class="btn btn-ai icon-btn" type="submit" aria-label="' + esc(t("send")) + '"' + (remaining <= 0 ? " disabled" : "") + ">" + icon("i-send") + "</button></form>" +
+        '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t(company.role === "worker" ? "advisorHintWorker" : "advisorHint")) + "</p>" +
+        (state.aiMessages.length ? '<button class="btn btn-ghost btn-sm" type="button" data-action="ai-clear">' + esc(t("advisorClear")) + "</button>" : "")
+      : "";
+    var toggle = company.role === "owner"
+      ? '<section class="card card-pad"><div class="row" style="flex-wrap:nowrap"><div><h2 class="card-title">' + esc(t("advisorSetting")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin-top:4px">' + esc(t("advisorSettingHelp")) + '</p></div><label class="switch"><span class="sr-only">' + esc(t("advisorToggle")) + '</span><input type="checkbox" data-action="ai-toggle"' + (info.enabled ? " checked" : "") + '><span></span></label></div></section>'
+      : "";
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("advisor")) + ' · <span class="badge badge-ai plain">' + esc(t("advisorNew")) + "</span></div><h1>" + esc(t("advisorTitle")) + '</h1><p class="sub">' + esc(t("advisorLead", { name: company.name })) + "</p></div>" +
+      '<div class="page-actions"><div style="min-width:180px"><div class="row" style="gap:8px;margin-bottom:6px;font-size:var(--fd-text-xs);color:var(--fd-ink-2)"><span>' + esc(t("advisorLeft")) + '</span><b class="num">' + esc(t("advisorMeter", { left: remaining, cap: cap })) + '</b></div><div class="meter" role="progressbar" aria-valuenow="' + used + '" aria-valuemin="0" aria-valuemax="' + cap + '" aria-label="' + esc(t("advisorLeft")) + '"><b style="width:' + Math.round((used / cap) * 100) + '%"></b></div></div></div></div>' +
+      '<div class="stack-lg" style="max-width:860px"><div id="form-error" class="notice error" role="alert" hidden></div>' +
+      '<div class="notice ai" role="note">' + icon("i-info") + "<span>" + esc(info.disclaimer || t("advisorDisclaimer")) + "</span></div>" +
+      thread +
+      (info.enabled ? '<div class="stack" style="gap:12px"><div class="chips" aria-label="' + esc(t("advisorChips")) + '">' + chips + "</div>" + composer + "</div>" : "") +
+      toggle + "</div>"
     );
   }
 
@@ -1188,6 +1261,12 @@
         state.editingTask = null;
         queueFlash(t("saved"));
         await navigate();
+      } else if (kind === "advisor") {
+        var asked = document.getElementById("ask");
+        var content = asked ? asked.value : "";
+        await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/ai/messages", { content: content });
+        await loadAdvisor(state.company.id);
+        render();
       } else if (kind === "password") {
         await FirmaDeskApi.patch("/api/me", {
           current_password: document.getElementById("current-password").value,
@@ -1378,6 +1457,20 @@
     } else if (action === "show-done") {
       state.doneOpen = true;
       render();
+    } else if (action === "ai-chip") {
+      var ask = document.getElementById("ask");
+      if (!ask) return;
+      ask.value = actionEl.getAttribute("data-text") || "";
+      ask.focus();
+    } else if (action === "ai-clear") {
+      try {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/ai/messages");
+        await loadAdvisor(state.company.id);
+        render();
+      } catch (err) {
+        if (err.status === 401) return signedOut();
+        showError(errText(err));
+      }
     } else if (action === "task-status") {
       var next = actionEl.getAttribute("data-status");
       var currentId = actionEl.getAttribute("data-id");
@@ -1518,6 +1611,19 @@
     onSubmit(event);
   });
   document.addEventListener("change", function (event) {
+    var toggle = event.target.closest("input[data-action='ai-toggle']");
+    if (toggle && state.company) {
+      FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id), { ai_enabled: toggle.checked })
+        .then(function () { return loadAdvisor(state.company.id); })
+        .then(function () { render(); })
+        .catch(function (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+          render();
+        });
+      return;
+    }
     onChange(event);
   });
   document.addEventListener("input", function (event) {

@@ -1,5 +1,5 @@
 -- FirmaDesk AI advisor (Phase 4).
--- Do not apply this file until Phase 4. The remote deploy script applies only 0001_init.sql.
+-- scripts/deploy-remote.sh applies this with the other migration files.
 
 CREATE TABLE ai_messages (
   id TEXT PRIMARY KEY,

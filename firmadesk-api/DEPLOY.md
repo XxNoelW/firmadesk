@@ -11,7 +11,7 @@ The commands below are non-interactive when `CLOUDFLARE_API_TOKEN` is set. Wrang
 
 ## 1. Token and key
 
-Export a Cloudflare API token that can create a D1 database and deploy a Worker on the account above.
+Export a Cloudflare API token that can create a D1 database and deploy a Worker on the account above. Phase 4 also needs Workers AI permission on that account (Workers AI Read is enough to bind and run the model). There is no model API key to paste.
 
 ```bash
 export CLOUDFLARE_API_TOKEN="paste-the-token-here"
@@ -34,13 +34,13 @@ What the script does, in order:
 1. If `wrangler.jsonc` still has the zero UUID, run
    `npx wrangler d1 create firmadesk-db --location "${D1_LOCATION:-weur}" --binding DB`.
    `--binding DB` updates the existing `DB` binding in `wrangler.jsonc` (including `migrations_dir`) and does not open a prompt. The default location hint is Western Europe (`weur`). Set `D1_LOCATION` to `eeur`, `apac`, `oc`, `wnam`, or `enam` before the script if you want a different hint.
-2. Read `d1_migrations`. A missing table is reported as JSON on **stdout** (`no such table: d1_migrations`), which the script treats as “nothing applied”. It then applies every `migrations/*.sql` that is not already recorded, **except** `0002_ai.sql`, and records each name in `d1_migrations`. Phases 2 and 3 do not add a migration file.
+2. Read `d1_migrations`. A missing table is reported as JSON on **stdout** (`no such table: d1_migrations`), which the script treats as “nothing applied”. It then applies every `migrations/*.sql` that is not already recorded, including `0002_ai.sql`, and records each name in `d1_migrations`.
 3. Upload the key without putting it on the command line:
    `printf '%s' "$JOIN_CODE_KEY" | npx wrangler secret put JOIN_CODE_KEY`.
    When stdin is not a terminal, Wrangler reads the secret from the pipe.
 4. `npx wrangler deploy`.
 
-Do **not** run `npm run migrate:remote` or `npx wrangler d1 migrations apply firmadesk-db --remote` in Phase 1. Those commands apply every file in `migrations/`, including `migrations/0002_ai.sql`. That file stays in the repo for Phase 4 and must not be applied yet.
+The deploy script applies `0001_init.sql` and `0002_ai.sql`. Do not set `AI_MOCK` on the production Worker; that variable is only for local tests.
 
 If `firmadesk-db` already exists and the config still has the zero UUID, `d1 create` fails. Run `npx wrangler d1 list`, put that database's id in `wrangler.jsonc` in place of the zeros, and run the script again.
 
@@ -60,15 +60,9 @@ In the GitHub repo settings: Pages → Deploy from branch → `main` → `/ (roo
 
 The site is `https://xxnoelw.github.io/firmadesk/`. There is no root `CNAME`. CORS already allows `https://xxnoelw.github.io`.
 
-## 5. Phase 4, later
+## 5. Phase 4 binding
 
-When the AI advisor is ready:
-
-```bash
-npx wrangler d1 migrations apply firmadesk-db --remote --force
-```
-
-`--force` skips the confirmation. Because step 2 recorded `0001_init.sql`, this applies `0002_ai.sql` only.
+`wrangler.jsonc` declares an `AI` binding. `src/advisor.ts` holds the model id in `MODEL_ID` (`@cf/google/gemma-4-26b-a4b-it`). Deploy applies `0002_ai.sql` when `d1_migrations` does not already list it. No new secret.
 
 ## Local check
 
@@ -81,7 +75,7 @@ npx wrangler d1 migrations apply firmadesk-db --local
 npm run dev
 ```
 
-`migrations apply --local` also creates the unused Phase 4 tables, because `0002_ai.sql` is in `migrations/`. The API does not read them until Phase 4. The remote script skips that file.
+`migrations apply --local` creates the advisor tables from `0002_ai.sql`. The remote script applies that file too.
 
 From the repo root, in another terminal:
 
