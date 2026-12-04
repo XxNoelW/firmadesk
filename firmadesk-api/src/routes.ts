@@ -13,6 +13,7 @@ import {
 } from "./ledger.ts";
 import { passwordMatches, hashPassword } from "./password.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
+import { deleteAiMessages, getAi, listAiMessages, postAiMessage } from "./advisor.ts";
 import { createTask, deleteTask, listTasks, myOpenTasks, patchTask } from "./tasks.ts";
 import { parseCompanyName, parseDisplayName, parseEmail, parseLanguage, parsePassword } from "./validate.ts";
 
@@ -361,11 +362,21 @@ async function patchCompany(request: Request, env: Env, companyId: string): Prom
   const ctx = await requireMembership(env, user.id, companyId);
   if (ctx.membership.role !== "owner") fail(403, "forbidden");
   const body = await readJson(request);
-  if (!("name" in body)) fail(400, "invalid_name");
-  const name = parseCompanyName(body.name);
-  if (!name) fail(400, "invalid_name");
-  await env.DB.prepare("UPDATE companies SET name = ? WHERE id = ?").bind(name, companyId).run();
-  ctx.company.name = name;
+  const hasName = "name" in body;
+  const hasAi = "ai_enabled" in body;
+  if (!hasName && !hasAi) fail(400, "invalid_field");
+  if (hasName) {
+    const name = parseCompanyName(body.name);
+    if (!name) fail(400, "invalid_name");
+    await env.DB.prepare("UPDATE companies SET name = ? WHERE id = ?").bind(name, companyId).run();
+    ctx.company.name = name;
+  }
+  if (hasAi) {
+    if (typeof body.ai_enabled !== "boolean") fail(400, "invalid_field");
+    const flag = body.ai_enabled ? 1 : 0;
+    await env.DB.prepare("UPDATE companies SET ai_enabled = ? WHERE id = ?").bind(flag, companyId).run();
+    ctx.company.ai_enabled = flag;
+  }
   return json(200, { company: companyJson(ctx.company, ctx.membership.role, ctx.memberCount) });
 }
 
@@ -668,6 +679,10 @@ const routes: Route[] = [
     re: /^\/api\/companies\/([^/]+)\/tasks\/([^/]+)$/,
     handler: (req, env, m) => deleteTask(req, env, m[1]!, m[2]!),
   },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai$/, handler: (req, env, m) => getAi(req, env, m[1]!) },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => listAiMessages(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => postAiMessage(req, env, m[1]!) },
+  { method: "DELETE", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => deleteAiMessages(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/members$/, handler: (req, env, m) => listMembers(req, env, m[1]!) },
   {
     method: "PATCH",

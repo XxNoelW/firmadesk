@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Non-interactive deploy. Requires CLOUDFLARE_API_TOKEN and JOIN_CODE_KEY.
-# Applies every migrations/*.sql except 0002_ai.sql (Phase 4). See DEPLOY.md.
+# Applies every migrations/*.sql, including 0002_ai.sql. See DEPLOY.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -51,10 +51,6 @@ shopt -s nullglob
 mapfile -t files < <(printf '%s\n' migrations/*.sql | sort)
 for file in "${files[@]}"; do
   base="$(basename "$file")"
-  if [[ "$base" == "0002_ai.sql" ]]; then
-    echo "Skipping $base until Phase 4."
-    continue
-  fi
   if is_applied "$base"; then
     echo "$base is already recorded in d1_migrations."
     continue
@@ -77,7 +73,9 @@ Deploy finished.
 If the printed workers.dev host is not
   https://firmadesk-api.knoel99-morcik.workers.dev
 change the single PROD_API constant in js/auth.js and redeploy the static site.
-0002_ai.sql is not applied. Run `npx wrangler d1 migrations apply firmadesk-db --remote --force` in Phase 4.
+0002_ai.sql is applied with the other migration files when it is not yet in d1_migrations.
+The Worker expects an AI binding. The API token needs Workers AI permission on this account.
+Do not set AI_MOCK on the production Worker.
 GitHub Pages: Settings → Pages → Deploy from branch → main → / (root).
 Site: https://xxnoelw.github.io/firmadesk/
 EOF
