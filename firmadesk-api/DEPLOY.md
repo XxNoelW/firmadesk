@@ -34,7 +34,7 @@ What the script does, in order:
 1. If `wrangler.jsonc` still has the zero UUID, run
    `npx wrangler d1 create firmadesk-db --location "${D1_LOCATION:-weur}" --binding DB`.
    `--binding DB` updates the existing `DB` binding in `wrangler.jsonc` (including `migrations_dir`) and does not open a prompt. The default location hint is Western Europe (`weur`). Set `D1_LOCATION` to `eeur`, `apac`, `oc`, `wnam`, or `enam` before the script if you want a different hint.
-2. Read `d1_migrations`. A missing table is reported as JSON on **stdout** (`no such table: d1_migrations`), which the script treats as “nothing applied”. It then applies every `migrations/*.sql` that is not already recorded, **except** `0002_ai.sql`, and records each name in `d1_migrations`. Phase 2 does not add a migration file.
+2. Read `d1_migrations`. A missing table is reported as JSON on **stdout** (`no such table: d1_migrations`), which the script treats as “nothing applied”. It then applies every `migrations/*.sql` that is not already recorded, **except** `0002_ai.sql`, and records each name in `d1_migrations`. Phases 2 and 3 do not add a migration file.
 3. Upload the key without putting it on the command line:
    `printf '%s' "$JOIN_CODE_KEY" | npx wrangler secret put JOIN_CODE_KEY`.
    When stdin is not a terminal, Wrangler reads the secret from the pipe.

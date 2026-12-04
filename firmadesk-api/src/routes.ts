@@ -13,6 +13,7 @@ import {
 } from "./ledger.ts";
 import { passwordMatches, hashPassword } from "./password.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
+import { createTask, deleteTask, listTasks, myOpenTasks, patchTask } from "./tasks.ts";
 import { parseCompanyName, parseDisplayName, parseEmail, parseLanguage, parsePassword } from "./validate.ts";
 
 type CompanyRow = {
@@ -35,23 +36,6 @@ type MemberContext = {
   company: CompanyRow;
   membership: MembershipRow;
   memberCount: number;
-};
-
-type TaskRow = {
-  id: string;
-  title: string;
-  description: string | null;
-  status: string;
-  assignee_id: string | null;
-  due_date: string | null;
-  created_by: string;
-  created_at: number;
-  updated_at: number;
-  completed_at: number | null;
-  assignee_name: string | null;
-  creator_name: string | null;
-  assignee_is_member: number;
-  creator_is_member: number;
 };
 
 function asNumber(value: unknown): number {
@@ -113,53 +97,6 @@ async function requireMembership(env: Env, userId: string, companyId: string): P
     },
     memberCount: asNumber(row.member_count),
   };
-}
-
-function person(userId: string | null, displayName: string | null, stillMember: boolean) {
-  if (!userId) return null;
-  return { user_id: userId, display_name: stillMember ? displayName : null };
-}
-
-function taskJson(row: TaskRow) {
-  return {
-    id: row.id,
-    title: row.title,
-    description: row.description ?? "",
-    status: row.status,
-    assignee: person(row.assignee_id, row.assignee_name, row.assignee_is_member === 1),
-    due_date: row.due_date,
-    created_by: person(row.created_by, row.creator_name, row.creator_is_member === 1),
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-    completed_at: row.completed_at,
-  };
-}
-
-async function openTasks(env: Env, companyId: string, userId: string) {
-  const count = await countOf(
-    env.DB,
-    "SELECT COUNT(*) AS n FROM tasks WHERE company_id = ? AND assignee_id = ? AND status != 'done'",
-    companyId,
-    userId,
-  );
-  const rows = await env.DB.prepare(
-    `SELECT t.id, t.title, t.description, t.status, t.assignee_id, t.due_date, t.created_by,
-            t.created_at, t.updated_at, t.completed_at,
-            au.display_name AS assignee_name, cu.display_name AS creator_name,
-            CASE WHEN am.user_id IS NULL THEN 0 ELSE 1 END AS assignee_is_member,
-            CASE WHEN cm.user_id IS NULL THEN 0 ELSE 1 END AS creator_is_member
-     FROM tasks t
-     LEFT JOIN users au ON au.id = t.assignee_id
-     LEFT JOIN users cu ON cu.id = t.created_by
-     LEFT JOIN memberships am ON am.user_id = t.assignee_id AND am.company_id = t.company_id
-     LEFT JOIN memberships cm ON cm.user_id = t.created_by AND cm.company_id = t.company_id
-     WHERE t.company_id = ? AND t.assignee_id = ? AND t.status != 'done'
-     ORDER BY t.due_date IS NULL, t.due_date ASC, t.created_at ASC
-     LIMIT 5`,
-  )
-    .bind(companyId, userId)
-    .all<TaskRow>();
-  return { count, items: (rows.results ?? []).map(taskJson) };
 }
 
 type ActiveCode = {
@@ -399,7 +336,7 @@ async function createCompany(request: Request, env: Env): Promise<Response> {
 async function getCompany(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
   const ctx = await requireMembership(env, user.id, companyId);
-  const tasks = await openTasks(env, companyId, user.id);
+  const tasks = await myOpenTasks(env, companyId, user.id);
   const home: Record<string, unknown> = { my_open_tasks: tasks };
   if (ctx.membership.role !== "worker") {
     const active = await env.DB.prepare(
@@ -719,6 +656,18 @@ const routes: Route[] = [
     handler: (req, env, m) => deleteTransaction(req, env, m[1]!, m[2]!),
   },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/analytics$/, handler: (req, env, m) => getAnalytics(req, env, m[1]!) },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/tasks$/, handler: (req, env, m) => listTasks(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/tasks$/, handler: (req, env, m) => createTask(req, env, m[1]!) },
+  {
+    method: "PATCH",
+    re: /^\/api\/companies\/([^/]+)\/tasks\/([^/]+)$/,
+    handler: (req, env, m) => patchTask(req, env, m[1]!, m[2]!),
+  },
+  {
+    method: "DELETE",
+    re: /^\/api\/companies\/([^/]+)\/tasks\/([^/]+)$/,
+    handler: (req, env, m) => deleteTask(req, env, m[1]!, m[2]!),
+  },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/members$/, handler: (req, env, m) => listMembers(req, env, m[1]!) },
   {
     method: "PATCH",
