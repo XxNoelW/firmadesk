@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>FirmaDesk</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<script>
+(function () {
+  var path = location.pathname;
+  var marker = "/firmadesk/";
+  var at = path.indexOf(marker);
+  var base = at === -1 ? "/" : path.slice(0, at + marker.length);
+  location.replace(base + "index.html");
+})();
+</script>
+</head>
+<body>
+<p><a href="index.html">FirmaDesk</a></p>
+</body>
+</html>

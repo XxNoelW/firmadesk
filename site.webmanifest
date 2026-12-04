@@ -1,0 +1,14 @@
+{
+  "name": "FirmaDesk",
+  "short_name": "FirmaDesk",
+  "description": "Ingyenes céges asztal kis csapatoknak.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f0ea",
+  "theme_color": "#f2f0ea",
+  "lang": "hu",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

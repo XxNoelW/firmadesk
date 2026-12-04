@@ -1,0 +1,124 @@
+/* FirmaDesk design tokens — EDUW family. Light default, dark via [data-theme="dark"] or prefers-color-scheme. */
+@font-face{font-family:"Outfit";src:url("../fonts/outfit-var.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Fraunces";src:url("../fonts/fraunces-var.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+
+:root{
+  color-scheme:light;
+  /* Surfaces (warm paper, slightly cooler than SubStop) */
+  --fd-bg:#f2f0ea;
+  --fd-surface:#fffcf7;
+  --fd-surface-2:#f8f5ee;      /* subtle fills: table head, inputs hover */
+  --fd-sunken:#ebe8e0;         /* kanban columns, tracks */
+  --fd-border:#e1ddd2;
+  --fd-border-strong:#cbc5b5;
+  --fd-overlay:rgba(26,28,31,.48);
+
+  /* Ink */
+  --fd-ink:#1a1c1f;
+  --fd-ink-2:#4a4e55;          /* secondary text */
+  --fd-ink-3:#656a71;          /* captions, placeholders (>=4.7:1) */
+
+  /* Brand + money-positive */
+  --fd-accent:#1b6b45;
+  --fd-accent-hover:#155636;
+  --fd-accent-soft:#e1efe6;
+  --fd-accent-ink:#14583a;     /* text on accent-soft */
+  --fd-on-accent:#ffffff;
+
+  /* Negative net only. Never a primary button. */
+  --fd-neg:#8f1d14;
+  --fd-neg-soft:#f7e3df;
+
+  /* Status */
+  --fd-warn:#8a5200;
+  --fd-warn-soft:#f9ecd0;
+  --fd-warn-ink:#7a4800;
+  --fd-info:#2b5d8a;
+  --fd-info-soft:#e0ebf5;
+  --fd-info-ink:#244f77;
+  --fd-ai:#5a3f9e;             /* AI advisor only */
+  --fd-ai-soft:#ebe5f7;
+  --fd-ai-ink:#4d3490;
+
+  /* Role badge colours */
+  --fd-role-owner-bg:var(--fd-accent-soft);  --fd-role-owner-fg:var(--fd-accent-ink);
+  --fd-role-manager-bg:var(--fd-info-soft);  --fd-role-manager-fg:var(--fd-info-ink);
+  --fd-role-worker-bg:var(--fd-sunken);      --fd-role-worker-fg:var(--fd-ink-2);
+
+  /* Chart categories (always paired with a label) */
+  --fd-cat-sales:#1b6b45; --fd-cat-materials:#2b5d8a; --fd-cat-travel:#b7791f; --fd-cat-fees:#8c5aa8; --fd-cat-other:#8b8f95;
+
+  /* Typography */
+  --fd-font-body:"Outfit",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --fd-font-display:"Fraunces",Georgia,"Times New Roman",serif;
+  --fd-font-mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --fd-text-xs:.75rem;   /* 12 */
+  --fd-text-sm:.875rem;  /* 14 */
+  --fd-text-base:1rem;   /* 16 */
+  --fd-text-lg:1.125rem; /* 18 */
+  --fd-text-xl:1.375rem; /* 22 */
+  --fd-text-2xl:1.75rem; /* 28 */
+  --fd-text-3xl:2.25rem; /* 36 */
+  --fd-text-4xl:3.25rem; /* 52 */
+  --fd-text-display:clamp(2.4rem,5vw + .5rem,4.25rem);
+  --fd-leading-tight:1.15; --fd-leading-snug:1.3; --fd-leading-body:1.55;
+
+  /* Spacing (4px base) */
+  --fd-s-1:4px; --fd-s-2:8px; --fd-s-3:12px; --fd-s-4:16px; --fd-s-5:20px; --fd-s-6:24px; --fd-s-8:32px; --fd-s-10:40px; --fd-s-12:48px; --fd-s-16:64px; --fd-s-20:80px;
+
+  /* Radius */
+  --fd-r-xs:6px; --fd-r-sm:10px; --fd-r-md:14px; --fd-r-lg:20px; --fd-r-pill:999px;
+
+  /* Shadows (soft, warm-tinted) */
+  --fd-shadow-xs:0 1px 0 rgba(26,28,31,.04);
+  --fd-shadow-sm:0 1px 2px rgba(60,50,20,.06),0 1px 1px rgba(60,50,20,.04);
+  --fd-shadow-md:0 6px 20px -6px rgba(60,50,20,.14),0 2px 6px rgba(60,50,20,.06);
+  --fd-shadow-lg:0 24px 60px -16px rgba(40,32,10,.28),0 6px 16px rgba(40,32,10,.08);
+  --fd-focus:0 0 0 3px rgba(27,107,69,.35);
+
+  /* Layout */
+  --fd-sidebar-w:264px;
+  --fd-content-max:1160px;
+  --fd-bottombar-h:64px;
+  --fd-bp-sm:480px; --fd-bp-md:800px; --fd-bp-lg:1100px; --fd-bp-xl:1440px; /* reference only; media queries need literals */
+
+  /* Motion */
+  --fd-ease:cubic-bezier(.2,.7,.2,1);
+  --fd-t-fast:120ms; --fd-t-base:200ms;
+}
+
+[data-theme="dark"]{
+  color-scheme:dark;
+  --fd-bg:#131513; --fd-surface:#1b1e1c; --fd-surface-2:#222623; --fd-sunken:#101210;
+  --fd-border:#2c312d; --fd-border-strong:#414842; --fd-overlay:rgba(0,0,0,.62);
+  --fd-ink:#ecebe5; --fd-ink-2:#b8bab5; --fd-ink-3:#8f938e;
+  --fd-accent:#5fc796; --fd-accent-hover:#7bd6ab; --fd-accent-soft:#1d3a2c; --fd-accent-ink:#8fdcb6; --fd-on-accent:#0b2016;
+  --fd-neg:#f19488; --fd-neg-soft:#43211d;
+  --fd-warn:#e9b95c; --fd-warn-soft:#3d3116; --fd-warn-ink:#e9b95c;
+  --fd-info:#8bbbe8; --fd-info-soft:#1f3347; --fd-info-ink:#8bbbe8;
+  --fd-ai:#b9a6f0; --fd-ai-soft:#2d2646; --fd-ai-ink:#b9a6f0;
+  --fd-cat-sales:#5fc796; --fd-cat-materials:#8bbbe8; --fd-cat-travel:#e9b95c; --fd-cat-fees:#c8a2e0; --fd-cat-other:#9a9e99;
+  --fd-shadow-sm:0 1px 2px rgba(0,0,0,.4);
+  --fd-shadow-md:0 8px 24px -8px rgba(0,0,0,.6);
+  --fd-shadow-lg:0 28px 70px -16px rgba(0,0,0,.75);
+  --fd-focus:0 0 0 3px rgba(95,199,150,.4);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --fd-bg:#131513; --fd-surface:#1b1e1c; --fd-surface-2:#222623; --fd-sunken:#101210;
+    --fd-border:#2c312d; --fd-border-strong:#414842; --fd-overlay:rgba(0,0,0,.62);
+    --fd-ink:#ecebe5; --fd-ink-2:#b8bab5; --fd-ink-3:#8f938e;
+    --fd-accent:#5fc796; --fd-accent-hover:#7bd6ab; --fd-accent-soft:#1d3a2c; --fd-accent-ink:#8fdcb6; --fd-on-accent:#0b2016;
+    --fd-neg:#f19488; --fd-neg-soft:#43211d;
+    --fd-warn:#e9b95c; --fd-warn-soft:#3d3116; --fd-warn-ink:#e9b95c;
+    --fd-info:#8bbbe8; --fd-info-soft:#1f3347; --fd-info-ink:#8bbbe8;
+    --fd-ai:#b9a6f0; --fd-ai-soft:#2d2646; --fd-ai-ink:#b9a6f0;
+    --fd-cat-sales:#5fc796; --fd-cat-materials:#8bbbe8; --fd-cat-travel:#e9b95c; --fd-cat-fees:#c8a2e0; --fd-cat-other:#9a9e99;
+    --fd-shadow-sm:0 1px 2px rgba(0,0,0,.4);
+    --fd-shadow-md:0 8px 24px -8px rgba(0,0,0,.6);
+    --fd-shadow-lg:0 28px 70px -16px rgba(0,0,0,.75);
+    --fd-focus:0 0 0 3px rgba(95,199,150,.4);
+  }
+}
+@media (prefers-reduced-motion:reduce){:root{--fd-t-fast:0ms;--fd-t-base:0ms}}
