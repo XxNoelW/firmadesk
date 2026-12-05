@@ -29,6 +29,10 @@
     doneOpen: false,
     advisor: null,
     aiMessages: [],
+    aiEntry: null,
+    aiEntryText: "",
+    aiEntryBusy: false,
+    aiEntryError: "",
   };
   var navGen = 0;
 
@@ -905,9 +909,10 @@
     var offset = state.moneyOffset || 0;
     var shown = (ledger.transactions || []).length;
     return (
-      '<div class="page-head"><div><div class="eyebrow">' + esc(t("money")) + "</div><h1>" + esc(t("moneyTitle")) + '</h1><p class="sub">' + esc(t("moneyLead")) + "</p></div>" +
-      '<div class="page-actions"><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div></div>" +
-      '<div class="stack-lg"><div class="toolbar"><div class="seg" role="group" aria-label="' + esc(t("range.group")) + '">' + rangeButtons + '</div><span class="faint">' + windowLabel + "</span></div>" + custom +
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("money")) + "</div><h1>" + esc(t("moneyTitle")) + '</h1><p class="sub">' + esc(t("moneyLead")) + "</p></div></div>" +
+      '<div class="stack-lg">' + aiEntryPanel() +
+      '<div class="row" style="justify-content:flex-start"><span class="faint">' + esc(t("aiEntryOr")) + '</span><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div>" +
+      '<div class="toolbar"><div class="seg" role="group" aria-label="' + esc(t("range.group")) + '">' + rangeButtons + '</div><span class="faint">' + windowLabel + "</span></div>" + custom +
       '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyDisclaimer")) + "</span></div>" +
       '<div class="stats four"><div class="card stat hero"><div class="k">' + icon("i-trend", "icon-sm") + esc(t("net")) + '</div><div class="v num' + (report.net < 0 ? " neg" : report.net > 0 ? " pos" : "") + '">' + esc(huf(report.net, true)) + '</div><div class="d">' + esc(t("netHint")) + "</div></div>" +
       '<div class="card stat"><div class="k">' + icon("i-down", "icon-sm") + esc(t("income")) + '</div><div class="v num pos">' + esc(huf(report.income, false)) + "</div></div>" +
@@ -932,6 +937,72 @@
       '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyDisclaimer")) + "</span></div></section></div>" +
       entryModal()
     );
+  }
+
+  function aiEntryPanel() {
+    var proposal = state.aiEntry;
+    var busy = state.aiEntryBusy;
+    var list = "";
+    var foot = "";
+    var reply = "";
+    if (proposal) {
+      var entries = proposal.entries || [];
+      if (entries.length) {
+        list = '<div class="entry-list">' + entries
+          .map(function (tx, index) {
+            var signed = tx.type === "income" ? huf(tx.amount, true) : huf(-tx.amount, true);
+            return '<div class="entry ' + (tx.type === "income" ? "in" : "out") + '"><span class="ico">' + icon(tx.type === "income" ? "i-down" : "i-up") + '</span><span class="t">' + esc(tx.note || t("cat." + tx.category)) + '</span><span class="a num">' + esc(signed) + '</span><span class="m">' + esc(tx.entry_date) + " · " + esc(t(tx.type)) + " · " + esc(t("cat." + tx.category)) + '</span><span class="a2"><button class="btn btn-ghost icon-btn sm" type="button" data-action="ai-entry-drop" data-index="' + index + '" aria-label="' + esc(t("aiEntryDrop")) + '">' + icon("i-x", "icon-sm") + "</button></span></div>";
+          })
+          .join("") + "</div>";
+        foot = '<div class="row" style="justify-content:flex-start"><button class="btn btn-primary" type="button" data-action="ai-entry-save"' + (busy ? " disabled" : "") + ">" + icon("i-check", "icon-sm") + " " + esc(t("aiEntrySave", { n: entries.length })) + '</button><button class="btn btn-secondary" type="button" data-action="ai-entry-cancel"' + (busy ? " disabled" : "") + ">" + esc(t("aiEntryCancel")) + "</button></div>";
+      }
+      if (proposal.reply) {
+        var advisorLink = entries.length ? "" : ' <a href="#/companies/' + encodeURIComponent(state.company.id) + '/chat">' + esc(t("aiEntryToAdvisor")) + "</a>";
+        reply = '<div class="notice ai" role="status">' + icon("i-sparkles") + "<span>" + esc(proposal.reply) + advisorLink + "</span></div>";
+      }
+    }
+    var error = state.aiEntryError ? '<div class="notice error" role="alert">' + esc(state.aiEntryError) + "</div>" : "";
+    return (
+      '<section class="card card-pad" aria-labelledby="h-ai-entry"><div class="card-head"><h2 class="card-title" id="h-ai-entry">' + esc(t("aiEntryTitle")) + ' <span class="badge badge-ai plain">AI</span></h2></div>' +
+      '<div class="stack"><p class="muted" style="font-size:var(--fd-text-sm)">' + esc(t("aiEntryLead")) + "</p>" +
+      '<form class="composer" data-form="ai-entries"><label class="sr-only" for="ai-entry-text">' + esc(t("aiEntryTitle")) + '</label><textarea id="ai-entry-text" rows="2" maxlength="1000" placeholder="' + esc(t("aiEntryPh")) + '"' + (busy ? " disabled" : "") + ">" + esc(state.aiEntryText) + '</textarea><button class="btn btn-ai icon-btn" type="submit" aria-label="' + esc(t("aiEntryAsk")) + '"' + (busy ? " disabled" : "") + ">" + icon(busy ? "i-clock" : "i-send") + "</button></form>" +
+      error + reply + list + foot + "</div></section>"
+    );
+  }
+
+  async function saveAiEntries() {
+    var proposal = state.aiEntry;
+    if (!proposal || !proposal.entries || !proposal.entries.length) return;
+    var companyId = state.company.id;
+    state.aiEntryBusy = true;
+    state.aiEntryError = "";
+    render();
+    var saved = 0;
+    try {
+      while (proposal.entries.length) {
+        var tx = proposal.entries[0];
+        await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(companyId) + "/transactions", {
+          type: tx.type,
+          amount: tx.amount,
+          entry_date: tx.entry_date,
+          category: tx.category,
+          note: tx.note || "",
+        });
+        proposal.entries.shift();
+        saved++;
+      }
+      state.aiEntry = null;
+      state.aiEntryText = "";
+      state.aiEntryBusy = false;
+      queueFlash(t("aiEntrySaved", { n: saved }));
+      await navigate();
+    } catch (err) {
+      state.aiEntryBusy = false;
+      if (err.status === 401) return signedOut();
+      state.aiEntryError = errText(err);
+      if (saved) await loadMoney(companyId).catch(function () {});
+      render();
+    }
   }
 
   function entryRow(tx, withActions) {
@@ -1261,6 +1332,25 @@
         state.editingTask = null;
         queueFlash(t("saved"));
         await navigate();
+      } else if (kind === "ai-entries") {
+        var box = document.getElementById("ai-entry-text");
+        var text = box ? box.value.trim() : "";
+        if (!text) return;
+        state.aiEntryText = text;
+        state.aiEntryBusy = true;
+        state.aiEntryError = "";
+        state.aiEntry = null;
+        render();
+        try {
+          state.aiEntry = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/ai/entries", { content: text, language: FirmaDeskI18n.lang() });
+        } catch (aiErr) {
+          if (aiErr.status === 401) return signedOut();
+          state.aiEntryError = errText(aiErr);
+        }
+        state.aiEntryBusy = false;
+        render();
+        var again = document.getElementById("ai-entry-text");
+        if (again) again.focus();
       } else if (kind === "advisor") {
         var asked = document.getElementById("ask");
         var content = asked ? asked.value : "";
@@ -1424,6 +1514,18 @@
       if (actionEl.disabled) return;
       state.moneyOffset = Number(actionEl.getAttribute("data-offset")) || 0;
       await reloadMoney();
+    } else if (action === "ai-entry-drop") {
+      if (state.aiEntry && state.aiEntry.entries) {
+        state.aiEntry.entries.splice(Number(actionEl.getAttribute("data-index")) || 0, 1);
+        if (!state.aiEntry.entries.length) state.aiEntry = null;
+      }
+      render();
+    } else if (action === "ai-entry-cancel") {
+      state.aiEntry = null;
+      state.aiEntryError = "";
+      render();
+    } else if (action === "ai-entry-save") {
+      await saveAiEntries();
     } else if (action === "open-entry") {
       state.editingTx = null;
       render();

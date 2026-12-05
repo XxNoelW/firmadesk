@@ -6,6 +6,14 @@ The static site lives at the repository root and is meant for GitHub Pages at `h
 
 Money and tasks are not in this phase. Those navigation items stay hidden. Workers cannot see money figures.
 
+## Ask AI to add entries
+
+On the money page (Pénzügyek) the "Kérd meg az AI-t, hogy rögzítse" card turns plain text such as "Kerestünk 300 000 Ft-ot, anyagra elment 100 000" into proposed ledger entries. The user checks them and clicks Hozzáadás. The page then saves them through the normal `POST /transactions`, so the validation and the audit trail are the same as for a manual entry. It only adds entries. For any other question it points to the Advisor.
+
+API: `POST /api/companies/:id/ai/entries` with `{ "content": "..." }` (Owner and Manager only). It returns proposals and saves nothing. Code: `firmadesk-api/src/entry-assist.ts`.
+
+Cost: it uses the same Workers AI binding and model as the Advisor. Text without a number never reaches the model. Each company gets at most 40 model calls a day (`ENTRY_DAY_CAP`), counted apart from the Advisor's messages. Past that cap, when the owner turns AI off, or when the model fails, a free rule-based parser does the job, so the feature keeps working without spending anything.
+
 ## Run locally
 
 ```bash
