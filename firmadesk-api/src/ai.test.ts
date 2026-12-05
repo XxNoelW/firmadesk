@@ -123,7 +123,7 @@ test("advisor stays off, then replies, isolates threads, and reports caps", asyn
   assert.equal(off.body?.enabled, false);
   assert.equal(off.body?.remaining_today, 15);
   assert.equal(off.body?.daily_cap, 15);
-  assert.match(String(off.body?.disclaimer), /Nem ad adó-/);
+  assert.match(String(off.body?.disclaimer), /does not give tax/);
   const blocked = await api("POST", `/api/companies/${companyId}/ai/messages`, { content: "Szia" }, worker.token);
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body?.error, "ai_disabled");
@@ -143,7 +143,7 @@ test("advisor stays off, then replies, isolates threads, and reports caps", asyn
     owner.token,
   );
   assert.equal(refused.status, 201, JSON.stringify(refused.body));
-  assert.match(String((refused.body?.message as Record<string, unknown>).content), /nem tudok tanácsot/);
+  assert.match(String((refused.body?.message as Record<string, unknown>).content), /can’t give tax/);
   assert.equal(refused.body?.remaining_today, 14);
 
   const reply = await api(
@@ -154,7 +154,7 @@ test("advisor stays off, then replies, isolates threads, and reports caps", asyn
   );
   assert.equal(reply.status, 201, JSON.stringify(reply.body));
   const answer = String((reply.body?.message as Record<string, unknown>).content);
-  assert.match(answer, /feladatok alapján/);
+  assert.match(answer, /open tasks/);
   assert.equal(answer.includes("12500"), false);
   assert.equal(reply.body?.remaining_today, 14);
 

@@ -1,4 +1,4 @@
-/* Landing page: language toggle and string swap. Hungarian is the HTML default. */
+/* Landing page: applies the English strings. */
 (function () {
   function apply() {
     var t = FirmaDeskI18n.t;

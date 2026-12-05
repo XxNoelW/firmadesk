@@ -10,7 +10,7 @@ function row(partial: Pick<LedgerRow, "id" | "type" | "amount" | "entry_date" | 
     id: partial.id,
     type: partial.type,
     amount: partial.amount,
-    currency: "HUF",
+    currency: "USD",
     entry_date: partial.entry_date,
     category: partial.category,
     note: null,

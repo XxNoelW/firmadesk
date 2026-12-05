@@ -209,7 +209,7 @@ test("ledger permissions, pagination, analytics ranges, dates, and audit", async
   assert.equal(first.status, 201);
   const createdTx = first.body?.transaction as Record<string, unknown>;
   assert.equal(createdTx.amount, 80000);
-  assert.equal(createdTx.currency, "HUF");
+  assert.equal(createdTx.currency, "USD");
   const txId = String(createdTx.id);
 
   const edited = await api(

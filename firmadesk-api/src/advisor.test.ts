@@ -8,6 +8,7 @@ import {
   refusalFor,
   remainingToday,
   roundToThousand,
+  roundToTen,
   systemPrompt,
   usageDay,
   USER_COMPANY_CAP,
@@ -19,6 +20,8 @@ test("rounds thousands away from zero at the midpoint", () => {
   assert.equal(roundToThousand(-12_500), -13_000);
   assert.equal(roundToThousand(0), 0);
   assert.equal(roundToThousand(999), 1_000);
+  assert.equal(roundToTen(1_234), 1_230);
+  assert.equal(roundToTen(-15), -20);
 });
 
 test("remaining today is the tightest of the three caps", () => {
@@ -78,11 +81,11 @@ test("context uses first tokens, caps tasks, and hides money from workers", () =
     money: { cash: 12_500, thisIncome: 12_499, thisExpense: 1_000, thisNet: 11_499, lastNet: -12_500 },
   });
   assert.deepEqual(owner.money, {
-    cash_position: 13_000,
-    this_month_income: 12_000,
+    cash_position: 12_500,
+    this_month_income: 12_500,
     this_month_expense: 1_000,
-    this_month_net: 11_000,
-    last_month_net: -13_000,
+    this_month_net: 11_500,
+    last_month_net: -12_500,
   });
   assert.deepEqual(owner.open_tasks, []);
   assert.equal(firstToken("  Egyedül  "), "Egyedül");

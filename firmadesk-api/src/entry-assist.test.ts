@@ -47,6 +47,11 @@ test("dates are not amounts", () => {
   assert.equal(out[0]!.amount, 20000);
 });
 
+test("dollar amounts", () => {
+  const out = ruleParse("Sold cookies for $1,250 and paid $40 for the stand rent", TODAY);
+  assert.deepEqual(out.map((e) => [e.type, e.amount]), [["income", 1250], ["expense", 40]]);
+});
+
 test("off-topic text gives nothing", () => {
   assert.deepEqual(ruleParse("Mi legyen a következő feladat?", TODAY), []);
   assert.deepEqual(ruleParse("Hány tagunk van? 5", TODAY), []);

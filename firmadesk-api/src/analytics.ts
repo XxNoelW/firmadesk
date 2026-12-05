@@ -11,7 +11,7 @@ export type LedgerRow = {
   id: string;
   type: TxType;
   amount: number;
-  currency: "HUF";
+  currency: "USD";
   entry_date: string;
   category: string;
   note: string | null;
@@ -87,7 +87,7 @@ export function computeAnalytics(rows: LedgerRow[], now: Date, range: RangeName,
     })
     .slice(0, 10);
   return {
-    currency: "HUF" as const,
+    currency: "USD" as const,
     range,
     from: window.from,
     to: window.to,

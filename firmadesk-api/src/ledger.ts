@@ -59,7 +59,7 @@ export function toLedgerRow(row: DbTx): LedgerRow {
     id: row.id,
     type: row.type,
     amount: asNumber(row.amount),
-    currency: "HUF",
+    currency: "USD",
     entry_date: row.entry_date,
     category: row.category,
     note: row.note,
@@ -80,7 +80,7 @@ async function requireMoney(env: Env, user: UserRow, companyId: string): Promise
 }
 
 function rejectForeignCurrency(body: Record<string, unknown>) {
-  if ("currency" in body && body.currency !== "HUF") fail(400, "invalid_field");
+  if ("currency" in body && body.currency !== "USD") fail(400, "invalid_field");
 }
 
 function parseType(value: unknown): TxType {
@@ -211,6 +211,8 @@ export async function createTransaction(request: Request, env: Env, companyId: s
     `INSERT INTO transactions (
        id, company_id, type, amount, currency, entry_date, category, note, created_by, created_at, updated_by, updated_at
      ) VALUES (?, ?, ?, ?, 'HUF', ?, ?, ?, ?, ?, NULL, NULL)`,
+    // The column's CHECK constraint only allows 'HUF' (0001_init.sql). It is a fixed storage tag;
+    // amounts are whole US dollars and the API reports "USD".
   )
     .bind(id, companyId, type, amount, entryDate, category, note, user.id, now)
     .run();

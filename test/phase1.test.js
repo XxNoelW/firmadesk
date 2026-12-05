@@ -16,22 +16,21 @@ test("client join-code normalize matches the API rules", () => {
   assert.equal(codes.ALPHABET.includes("0") || codes.ALPHABET.includes("O") || codes.ALPHABET.includes("1") || codes.ALPHABET.includes("I"), false);
 });
 
-test("Budapest month windows and HUF formatting", () => {
+test("Budapest month windows and USD formatting", () => {
   assert.equal(dates.budapestParts(new Date("2026-01-15T22:30:00.000Z")).iso, "2026-01-15");
   assert.deepEqual(dates.monthBounds(2026, 12), { from: "2026-12-01", to: "2026-12-31" });
   assert.deepEqual(dates.monthBounds(2028, 2), { from: "2028-02-01", to: "2028-02-29" });
   assert.deepEqual(dates.previousMonth(2026, 1), { year: 2025, month: 12 });
-  const hu = money.formatAmount(12500, "hu");
-  const en = money.formatAmount(12500, "en");
-  assert.match(hu, /12[\s\u00a0\u202f]500 Ft/);
-  assert.match(en, /12[\s\u00a0\u202f]500 HUF/);
-  assert.equal(money.formatAmount(-800, "hu").startsWith("\u2212"), true);
+  assert.equal(money.formatAmount(12500), "$12,500");
+  assert.equal(money.formatAmount(-800), "\u2212$800");
+  assert.equal(money.formatSigned(50), "+$50");
 });
 
-test("every Hungarian string has an English twin", () => {
-  const missing = i18n.keys().filter((key) => i18n.STR.en[key] == null);
-  assert.deepEqual(missing, []);
-  assert.equal(i18n.STR.hu["err.invalid_code"], i18n.STR.hu["err.invalid_code_format"]);
+test("the site is English-only", () => {
+  assert.equal(i18n.STR.hu, undefined);
+  assert.equal(i18n.lang(), "en");
+  i18n.set("hu");
+  assert.equal(i18n.lang(), "en");
   assert.equal(i18n.STR.en["err.invalid_code"], i18n.STR.en["err.invalid_code_format"]);
 });
 
