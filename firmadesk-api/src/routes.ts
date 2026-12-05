@@ -14,6 +14,7 @@ import {
 import { passwordMatches, hashPassword } from "./password.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
 import { deleteAiMessages, getAi, listAiMessages, postAiMessage } from "./advisor.ts";
+import { postAiEntries } from "./entry-assist.ts";
 import { createTask, deleteTask, listTasks, myOpenTasks, patchTask } from "./tasks.ts";
 import { parseCompanyName, parseDisplayName, parseEmail, parseLanguage, parsePassword } from "./validate.ts";
 
@@ -393,7 +394,10 @@ async function deleteCompany(request: Request, env: Env, companyId: string): Pro
   ).all<{ name: string }>();
   const names = new Set((tables.results ?? []).map((row) => row.name));
   const statements: D1PreparedStatement[] = [];
-  if (names.has("ai_usage")) statements.push(env.DB.prepare("DELETE FROM ai_usage WHERE company_id = ?").bind(companyId));
+  if (names.has("ai_usage")) {
+    statements.push(env.DB.prepare("DELETE FROM ai_usage WHERE company_id = ?").bind(companyId));
+    statements.push(env.DB.prepare("DELETE FROM ai_usage WHERE company_id = ?").bind(`entries:${companyId}`));
+  }
   if (names.has("ai_messages")) {
     statements.push(env.DB.prepare("DELETE FROM ai_messages WHERE company_id = ?").bind(companyId));
   }
@@ -682,6 +686,7 @@ const routes: Route[] = [
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai$/, handler: (req, env, m) => getAi(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => listAiMessages(req, env, m[1]!) },
   { method: "POST", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => postAiMessage(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/ai\/entries$/, handler: (req, env, m) => postAiEntries(req, env, m[1]!) },
   { method: "DELETE", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => deleteAiMessages(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/members$/, handler: (req, env, m) => listMembers(req, env, m[1]!) },
   {
