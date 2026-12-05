@@ -22,6 +22,9 @@ export const MESSAGES: Record<string, string> = {
   ai_disabled: "The company owner has turned the advisor off.",
   ai_cap_reached: "The advisor has no messages left for today.",
   ai_unavailable: "The advisor is unavailable right now. Try again later.",
+  invalid_role_name: "A role name must be 1 to 30 characters.",
+  invalid_message: "A message must be 1 to 2,000 characters.",
+  role_limit: "This company has reached the role limit (30).",
   invalid_role: "That role cannot be set here.",
   email_taken: "That email is already registered.",
   already_member: "You are already a member of this company.",
@@ -95,7 +98,7 @@ export function corsHeaders(request: Request): Headers {
   if (origin && (ALLOWED_ORIGINS.has(origin) || LOCAL_ORIGIN.test(origin))) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
-    headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
     headers.set("Access-Control-Max-Age", "86400");
   }

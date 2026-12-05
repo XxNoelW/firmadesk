@@ -30,6 +30,13 @@
     advisor: null,
     aiMessages: [],
     aiEntry: null,
+    rolesInfo: null,
+    rolesTarget: null,
+    openRole: null,
+    chatKey: "general",
+    chatPicked: false,
+    chatMessages: [],
+    chatOverview: [],
     aiEntryText: "",
     aiEntryBusy: false,
     aiEntryError: "",
@@ -157,6 +164,8 @@
       if (sub === "money") return { name: "money", id: parts[1] };
       if (sub === "tasks") return { name: "tasks", id: parts[1] };
       if (sub === "chat") return { name: "chat", id: parts[1] };
+      if (sub === "messages") return { name: "messages", id: parts[1], convo: parts[3] || "" };
+      if (sub === "roles") return { name: "roles", id: parts[1] };
       if (!sub) return { name: "company", id: parts[1] };
     }
     return { name: state.user ? "home" : "signin" };
@@ -217,7 +226,7 @@
         state.company = detail.company;
         state.home = detail.home || {};
         localStorage.setItem("firmadesk.currentCompany.v1", route.id);
-        if (route.name === "money" && state.company.role === "worker") {
+        if (route.name === "money" && !can("view_money")) {
           try {
             sessionStorage.setItem("firmadesk.flash", t("workerMoney"));
           } catch (err) {
@@ -242,7 +251,8 @@
           if (gen !== navGen) return;
           state.members = members.members || [];
           state.joinCode = null;
-          if (state.company.role !== "worker") {
+          await loadRoles(route.id);
+          if (can("invite_people")) {
             state.joinCode = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/join-code");
           }
         } catch (err) {
@@ -264,6 +274,28 @@
       if (route.name === "tasks") {
         try {
           await loadTasks(route.id);
+          if (gen !== navGen) return;
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
+      if (route.name === "messages") {
+        try {
+          await loadTeamChat(route.id, route.convo);
+          if (gen !== navGen) return;
+        } catch (err) {
+          if (err.status === 401) return signedOut();
+          state.flash = errText(err);
+          state.flashKind = "error";
+        }
+      }
+      if (route.name === "roles") {
+        try {
+          var roleMembers = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/members");
+          state.members = roleMembers.members || [];
+          await loadRoles(route.id);
           if (gen !== navGen) return;
         } catch (err) {
           if (err.status === 401) return signedOut();
@@ -343,6 +375,8 @@
       money: "app.moneyTitle",
       tasks: "app.tasksTitle",
       chat: "app.chatTitle",
+      messages: "app.messagesTitle",
+      roles: "app.rolesTitle",
       signin: "app.signinTitle",
       signup: "app.signupTitle",
       home: "app.homeTitle",
@@ -360,7 +394,14 @@
     else if (route.name === "privacy" || route.name === "terms") html = renderLegal(route.name);
     else html = renderShell(route);
     document.getElementById("root").innerHTML = html;
-    var key = route.name + ":" + (route.id || "");
+    if (route.name === "messages") {
+      if (!chatTimer) startChatPolling();
+      var log = document.getElementById("chat-log");
+      if (log) log.scrollTop = log.scrollHeight;
+    } else {
+      stopChatPolling();
+    }
+    var key = route.name + ":" + (route.id || "") + ":" + (route.convo || "");
     if (key !== state.routeKey) {
       state.routeKey = key;
       var heading = document.querySelector("#main h1");
@@ -415,8 +456,10 @@
 
   function renderShell(route) {
     var company = currentCompany();
-    var canMoney = company && company.role !== "worker";
-    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "tasks" ? "tasks" : route.name === "settings" || route.name === "chat" ? "more" : "home";
+    var canMoney = company && can("view_money", company);
+    var active = route.name === "people" ? "people" : route.name === "money" ? "money" : route.name === "tasks" ? "tasks" : route.name === "messages" ? "messages" : route.name === "settings" || route.name === "chat" || route.name === "roles" ? "more" : "home";
+    var messagesHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/messages" : "";
+    var rolesHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/roles" : "";
     var homeHref = company ? "#/companies/" + encodeURIComponent(company.id) : "#/home";
     var peopleHref = company ? "#/companies/" + encodeURIComponent(company.id) + "/people" : "#/home";
     var moneyHref = canMoney ? "#/companies/" + encodeURIComponent(company.id) + "/money" : "";
@@ -437,6 +480,8 @@
       else if (route.name === "money") main += renderMoney();
       else if (route.name === "tasks") main += renderTasks();
       else if (route.name === "chat") main += renderChat();
+      else if (route.name === "messages") main += renderTeamChat();
+      else if (route.name === "roles") main += renderRoles();
       else if (route.name === "people") main += renderPeople();
     else if (route.name === "settings") main += renderSettings();
     return (
@@ -451,6 +496,8 @@
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       tasksNav +
       (company ? '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>" : "") +
+      (company ? '<a href="' + messagesHref + '"' + (route.name === "messages" ? ' aria-current="page"' : "") + ">" + icon("i-message") + "<span>" + esc(t("chat")) + "</span></a>" : "") +
+      (company ? '<a href="' + rolesHref + '"' + (route.name === "roles" ? ' aria-current="page"' : "") + ">" + icon("i-shield") + "<span>" + esc(t("roles")) + "</span></a>" : "") +
       (company ? '<a href="' + chatHref + '"' + (route.name === "chat" ? ' aria-current="page"' : "") + ">" + icon("i-sparkles") + "<span>" + esc(t("advisor")) + '</span><span class="new">AI</span></a>' : "") +
       "</nav>" +
       '<nav class="nav" aria-label="' + esc(t("nav.companies")) + '">' +
@@ -467,10 +514,11 @@
       langToggle() + "</header>" +
       '<main class="main" id="main">' + main + "</main></div></div>" +
       '<nav class="bottombar" aria-label="' + esc(t("nav.main")) + '">' +
-      '<a href="' + (company && (route.name === "company" || route.name === "people" || route.name === "money" || route.name === "tasks" || route.name === "chat") ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
+      '<a href="' + (company && (route.name === "company" || route.name === "people" || route.name === "money" || route.name === "tasks" || route.name === "chat" || route.name === "messages" || route.name === "roles") ? homeHref : "#/home") + '"' + (active === "home" ? ' aria-current="page"' : "") + ">" + icon("i-home") + "<span>" + esc(t("home")) + "</span></a>" +
       (canMoney ? '<a href="' + moneyHref + '"' + (route.name === "money" ? ' aria-current="page"' : "") + ">" + icon("i-wallet") + "<span>" + esc(t("money")) + "</span></a>" : "") +
       (company ? '<a href="' + tasksHref + '"' + (route.name === "tasks" ? ' aria-current="page"' : "") + ">" + icon("i-tasks") + "<span>" + esc(t("tasks")) + "</span></a>" : "") +
-      (canMoney ? "" : '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>") +
+      (company ? '<a href="' + messagesHref + '"' + (route.name === "messages" ? ' aria-current="page"' : "") + ">" + icon("i-message") + "<span>" + esc(t("chat")) + "</span></a>" : "") +
+      (canMoney || company ? "" : '<a href="' + peopleHref + '"' + (route.name === "people" ? ' aria-current="page"' : "") + ">" + icon("i-users") + "<span>" + esc(t("people")) + "</span></a>") +
       '<button type="button" data-action="more"' + (active === "more" ? ' aria-current="page"' : "") + ">" + icon("i-more") + "<span>" + esc(t("more")) + "</span></button></nav>" +
       renderSwitcher(company) + renderMore(company)
     );
@@ -501,6 +549,8 @@
     return (
       '<dialog class="modal" id="more-modal" aria-labelledby="more-title"><div class="modal-head"><h2 id="more-title">' + esc(t("menuTitle")) + '</h2><button class="btn btn-ghost icon-btn" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
       '<div class="modal-body menu-list">' +
+      (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/messages">' + icon("i-message", "icon-sm") + " " + esc(t("chat")) + "</a>" : "") +
+      (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/roles">' + icon("i-shield", "icon-sm") + " " + esc(t("roles")) + "</a>" : "") +
       (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/chat">' + icon("i-sparkles", "icon-sm") + " " + esc(t("advisor")) + "</a>" : "") +
       (company ? '<a class="btn btn-secondary" href="#/companies/' + encodeURIComponent(company.id) + '/people">' + icon("i-users", "icon-sm") + " " + esc(t("people")) + "</a>" : "") +
       '<a class="btn btn-secondary" href="#/settings">' + icon("i-settings", "icon-sm") + " " + esc(t("settings")) + "</a>" +
@@ -599,7 +649,7 @@
       : "";
     var money = state.home && state.home.money;
     var figures = "";
-    if (money && company.role !== "worker") {
+    if (money && can("view_money")) {
       var netClass = money.this_month_net < 0 ? " neg" : "";
       figures =
         '<div class="stats"><div class="card stat hero"><div class="k">' + icon("i-trend", "icon-sm") + esc(t("net")) + '</div><div class="v num' + netClass + '">' + esc(huf(money.this_month_net, true)) + '</div><div class="d">' + esc(t("range.this_month")) + '</div></div>' +
@@ -608,10 +658,10 @@
     } else {
       figures = '<div class="stats"><div class="card stat"><div class="k">' + icon("i-users", "icon-sm") + esc(t("memberStat")) + '</div><div class="v num">' + esc(String(company.member_count)) + '</div><div class="d">' + esc(memberLabel(company.member_count)) + "</div></div></div>";
     }
-    var note = company.role === "worker"
+    var note = !can("view_money")
       ? '<div class="notice info" role="note">' + icon("i-info") + "<span>" + esc(t("workerMoney")) + "</span></div>"
       : "";
-    var moneyLink = company.role === "worker"
+    var moneyLink = !can("view_money")
       ? ""
       : '<a class="btn btn-primary" href="#/companies/' + encodeURIComponent(company.id) + '/money">' + icon("i-wallet", "icon-sm") + " " + esc(t("openMoney")) + "</a>";
     return (
@@ -640,12 +690,12 @@
   }
 
   function canManageTasks() {
-    return state.company && state.company.role !== "worker";
+    return !!state.company && can("manage_tasks");
   }
 
   function canChangeTask(task) {
     if (!state.company || !state.user) return false;
-    if (state.company.role !== "worker") return true;
+    if (can("manage_tasks")) return true;
     return !!(task.assignee && task.assignee.user_id === state.user.id);
   }
 
@@ -737,7 +787,7 @@
     var mobile = mobileTasks.length
       ? mobileTasks.map(function (task) { return taskCard(task, true); }).join("")
       : '<p class="muted">' + esc(t("emptyFilter")) + "</p>";
-    var note = company.role === "worker" ? '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("workerTasks")) + "</p>" : "";
+    var note = !can("manage_tasks") ? '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t("workerTasks")) + "</p>" : "";
     return (
       '<div class="page-head"><div><div class="eyebrow">' + esc(t("tasks")) + "</div><h1>" + esc(t("tasksTitle")) + '</h1><p class="sub">' + esc(t("tasksLead", { open: open, done: done, late: late })) + "</p></div>" +
       '<div class="page-actions">' + add + "</div></div>" +
@@ -803,14 +853,14 @@
     var thread = info.enabled
       ? '<div class="chat" aria-live="polite">' + (messages || '<p class="muted">' + esc(t("advisorEmpty")) + "</p>") + "</div>"
       : '<div class="notice" role="status">' + icon("i-info") + "<span>" + esc(company.role === "owner" ? t("advisorOffOwner") : t("advisorOff")) + "</span></div>";
-    var chips = (company.role === "worker" ? ["chip.tasks", "chip.roles"] : ["chip.cash", "chip.tasks", "chip.roles"])
+    var chips = (!can("view_money") ? ["chip.tasks", "chip.roles"] : ["chip.cash", "chip.tasks", "chip.roles"])
       .map(function (key) {
         return '<button class="chip" type="button" data-action="ai-chip" data-text="' + esc(t(key)) + '">' + esc(t(key)) + "</button>";
       })
       .join("");
     var composer = info.enabled
       ? '<form class="composer" data-form="advisor"><label class="sr-only" for="ask">' + esc(t("advisorAsk")) + '</label><textarea id="ask" rows="1" maxlength="1000" placeholder="' + esc(t("advisorPh")) + '"' + (remaining <= 0 ? " disabled" : "") + '></textarea><button class="btn btn-ai icon-btn" type="submit" aria-label="' + esc(t("send")) + '"' + (remaining <= 0 ? " disabled" : "") + ">" + icon("i-send") + "</button></form>" +
-        '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t(company.role === "worker" ? "advisorHintWorker" : "advisorHint")) + "</p>" +
+        '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t(!can("view_money") ? "advisorHintWorker" : "advisorHint")) + "</p>" +
         (state.aiMessages.length ? '<button class="btn btn-ghost btn-sm" type="button" data-action="ai-clear">' + esc(t("advisorClear")) + "</button>" : "")
       : "";
     var toggle = company.role === "owner"
@@ -893,17 +943,19 @@
       return ledgerRow(tx);
     }).join("");
     var mobileRows = (ledger.transactions || []).map(function (tx) {
-      return entryRow(tx, true);
+      return entryRow(tx, can("edit_money"));
     }).join("");
     var empty = ledger.total === 0
-      ? '<div class="card empty-card"><h2 class="card-title">' + esc(t("emptyLedger")) + '</h2><p class="muted">' + esc(t("emptyLedgerBody")) + '</p><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div>"
+      ? '<div class="card empty-card"><h2 class="card-title">' + esc(t("emptyLedger")) + '</h2><p class="muted">' + esc(t("emptyLedgerBody")) + "</p>" + (can("edit_money") ? '<button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button>" : "") + "</div>"
       : "";
     var offset = state.moneyOffset || 0;
     var shown = (ledger.transactions || []).length;
     return (
       '<div class="page-head"><div><div class="eyebrow">' + esc(t("money")) + "</div><h1>" + esc(t("moneyTitle")) + '</h1><p class="sub">' + esc(t("moneyLead")) + "</p></div></div>" +
-      '<div class="stack-lg">' + aiEntryPanel() +
-      '<div class="row" style="justify-content:flex-start"><span class="faint">' + esc(t("aiEntryOr")) + '</span><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div>" +
+      '<div class="stack-lg">' + (can("edit_money")
+        ? aiEntryPanel() +
+          '<div class="row" style="justify-content:flex-start"><span class="faint">' + esc(t("aiEntryOr")) + '</span><button class="btn btn-primary" type="button" data-action="open-entry">' + icon("i-plus", "icon-sm") + " " + esc(t("addEntry")) + "</button></div>"
+        : '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyViewOnly")) + "</span></div>") +
       '<div class="toolbar"><div class="seg" role="group" aria-label="' + esc(t("range.group")) + '">' + rangeButtons + '</div><span class="faint">' + windowLabel + "</span></div>" + custom +
       '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("moneyDisclaimer")) + "</span></div>" +
       '<div class="stats four"><div class="card stat hero"><div class="k">' + icon("i-trend", "icon-sm") + esc(t("net")) + '</div><div class="v num' + (report.net < 0 ? " neg" : report.net > 0 ? " pos" : "") + '">' + esc(huf(report.net, true)) + '</div><div class="d">' + esc(t("netHint")) + "</div></div>" +
@@ -997,6 +1049,333 @@
     }
   }
 
+  // ---------- Permissions (base role + custom roles) ----------
+  var ALL_PERMS = ["view_money", "edit_money", "manage_tasks", "invite_people", "remove_members", "manage_roles"];
+  var BASE_PERMS = {
+    owner: ALL_PERMS,
+    manager: ["view_money", "edit_money", "manage_tasks", "invite_people", "remove_members"],
+    worker: [],
+  };
+  var ROLE_COLORS = ["#5865f2", "#3ba55c", "#f0b232", "#eb459e", "#ed4245", "#1abc9c", "#9b59b6", "#e67e22", "#607d8b", "#2f3136"];
+
+  function can(permission, company) {
+    company = company || state.company;
+    if (!company) return false;
+    var list = company.permissions || BASE_PERMS[company.role] || [];
+    return list.indexOf(permission) !== -1;
+  }
+
+  function roleById(id) {
+    var roles = (state.rolesInfo && state.rolesInfo.roles) || [];
+    for (var i = 0; i < roles.length; i++) if (roles[i].id === id) return roles[i];
+    return null;
+  }
+
+  function canGrantRole(role) {
+    if (!state.company || !role) return false;
+    if (state.company.role === "owner") return true;
+    return role.permissions.every(function (name) { return can(name); });
+  }
+
+  function roleChip(role) {
+    return '<span class="role-chip"><i style="background:' + esc(role.color) + '"></i>' + esc(role.name) + "</span>";
+  }
+
+  async function loadRoles(id) {
+    state.rolesInfo = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/roles");
+  }
+
+  // ---------- Team chat ----------
+  var chatTimer = null;
+  var chatTick = 0;
+
+  async function loadTeamChat(id, convo) {
+    var members = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/members");
+    state.members = members.members || [];
+    var overview = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/chat");
+    state.chatOverview = overview.conversations || [];
+    var key = convo || "general";
+    if (key !== "general" && (key === state.user.id || !state.members.some(function (m) { return m.user_id === key; }))) key = "general";
+    state.chatKey = key;
+    state.chatPicked = !!convo;
+    state.chatCompany = id;
+    var query = key === "general" ? "" : "?with=" + encodeURIComponent(key);
+    var thread = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/chat/messages" + query);
+    state.chatMessages = thread.messages || [];
+  }
+
+  function chatTime(ms) {
+    var d = new Date(ms);
+    var now = new Date();
+    var sameDay = d.toDateString() === now.toDateString();
+    var time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(d);
+    if (sameDay) return t("chatToday", { time: time });
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(d) + " · " + time;
+  }
+
+  function chatLogHtml() {
+    var msgs = state.chatMessages || [];
+    if (!msgs.length) {
+      return '<div class="chat-empty"><span class="chat-hash lg" aria-hidden="true">' + (state.chatKey === "general" ? "#" : icon("i-message")) + "</span><p>" + esc(state.chatKey === "general" ? t("chatEmptyGeneral") : t("chatEmptyDm")) + "</p></div>";
+    }
+    var html = "";
+    var prev = null;
+    msgs.forEach(function (m) {
+      var name = m.sender.display_name || t("former");
+      var grouped = prev && prev.sender.user_id === m.sender.user_id && m.created_at - prev.created_at < 5 * 60 * 1000;
+      if (grouped) {
+        html += '<div class="cmsg cont"><span class="cmsg-gap" aria-hidden="true"></span><div class="cmsg-body"><div class="cmsg-text">' + esc(m.content) + "</div></div></div>";
+      } else {
+        html +=
+          '<div class="cmsg"><span class="avatar ' + avatarClass(m.sender.user_id) + '" aria-hidden="true">' + esc(initials(name)) + "</span>" +
+          '<div class="cmsg-body"><div class="cmsg-head"><span class="n">' + esc(name) + '</span><span class="tm">' + esc(chatTime(m.created_at)) + "</span></div>" +
+          '<div class="cmsg-text">' + esc(m.content) + "</div></div></div>";
+      }
+      prev = m;
+    });
+    return html;
+  }
+
+  function updateChatLog(forceBottom) {
+    var log = document.getElementById("chat-log");
+    if (!log) return;
+    var nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+    log.innerHTML = chatLogHtml();
+    if (forceBottom || nearBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderTeamChat() {
+    var company = state.company;
+    var base = "#/companies/" + encodeURIComponent(company.id) + "/messages";
+    var last = {};
+    (state.chatOverview || []).forEach(function (c) { last[c.key] = c.last; });
+    function preview(key, fallback) {
+      var l = last[key];
+      if (!l) return fallback || "";
+      return (l.sender_id === state.user.id ? t("chatYou") + ": " : "") + l.preview;
+    }
+    function item(key, label, avatarHtml, sub) {
+      var current = state.chatKey === key;
+      return (
+        '<a class="chat-item' + (current ? " active" : "") + '" href="' + base + "/" + encodeURIComponent(key) + '"' + (current ? ' aria-current="page"' : "") + ">" + avatarHtml +
+        '<span class="chat-item-t"><span class="n">' + esc(label) + "</span>" + (sub ? '<span class="p">' + esc(sub) + "</span>" : "") + "</span></a>"
+      );
+    }
+    var others = (state.members || []).filter(function (m) { return m.user_id !== state.user.id; });
+    others.sort(function (a, b) {
+      var la = last[a.user_id] ? last[a.user_id].created_at : 0;
+      var lb = last[b.user_id] ? last[b.user_id].created_at : 0;
+      if (la !== lb) return lb - la;
+      return a.display_name.localeCompare(b.display_name);
+    });
+    var list =
+      '<div class="chat-sec">' + esc(t("chatChannels")) + "</div>" +
+      item("general", t("chatGeneral"), '<span class="chat-hash" aria-hidden="true">#</span>', preview("general", t("chatGeneralSub"))) +
+      '<div class="chat-sec">' + esc(t("chatDirect")) + "</div>" +
+      (others.length
+        ? others.map(function (m) {
+            return item(m.user_id, m.display_name, '<span class="avatar sm ' + avatarClass(m.user_id) + '" aria-hidden="true">' + esc(initials(m.display_name)) + "</span>", preview(m.user_id, t("role." + m.role)));
+          }).join("")
+        : '<p class="faint chat-none">' + esc(t("chatNoOthers")) + "</p>");
+    var head;
+    if (state.chatKey === "general") {
+      head = '<span class="chat-hash" aria-hidden="true">#</span><div><h2>' + esc(t("chatGeneral")) + '</h2><p class="faint">' + esc(t("chatGeneralHead", { name: company.name })) + "</p></div>";
+    } else {
+      var other = others.filter(function (m) { return m.user_id === state.chatKey; })[0] || { display_name: "", role: "worker", user_id: state.chatKey };
+      head = '<span class="avatar ' + avatarClass(other.user_id) + '" aria-hidden="true">' + esc(initials(other.display_name)) + "</span><div><h2>" + esc(other.display_name) + "</h2><p>" + roleBadge(other.role) + "</p></div>";
+    }
+    var placeholder = state.chatKey === "general" ? t("chatPhGeneral") : t("chatPhDm");
+    return (
+      '<div class="page-head chat-page-head"><div><div class="eyebrow">' + esc(t("chat")) + "</div><h1>" + esc(t("chatTitle")) + '</h1><p class="sub">' + esc(t("chatLead")) + "</p></div></div>" +
+      '<div class="chat-app' + (state.chatPicked ? " open" : "") + '">' +
+      '<nav class="chat-list card" aria-label="' + esc(t("chatConversations")) + '">' + list + "</nav>" +
+      '<section class="chat-thread card" aria-label="' + esc(t("chatConversation")) + '">' +
+      '<header class="chat-head"><a class="btn btn-ghost icon-btn sm only-mobile chat-back" href="' + base + '" aria-label="' + esc(t("chatBack")) + '">' + icon("i-chevron", "icon-sm flip") + "</a>" + head + "</header>" +
+      '<div class="chat-log" id="chat-log" aria-live="polite">' + chatLogHtml() + "</div>" +
+      '<div id="chat-error" class="notice error" role="alert" hidden></div>' +
+      '<form class="composer chat-composer" data-form="team-chat"><label class="sr-only" for="chat-text">' + esc(placeholder) + '</label><textarea id="chat-text" rows="1" maxlength="2000" placeholder="' + esc(placeholder) + '"></textarea><button class="btn btn-primary icon-btn" type="submit" aria-label="' + esc(t("send")) + '">' + icon("i-send") + "</button></form>" +
+      "</section></div>"
+    );
+  }
+
+  function stopChatPolling() {
+    if (chatTimer) clearInterval(chatTimer);
+    chatTimer = null;
+  }
+
+  function startChatPolling() {
+    stopChatPolling();
+    chatTick = 0;
+    chatTimer = setInterval(pollChat, 4000);
+  }
+
+  async function pollChat() {
+    if (state.route.name !== "messages" || !state.company) return stopChatPolling();
+    if (typeof document !== "undefined" && document.hidden) return;
+    var id = state.company.id;
+    var key = state.chatKey;
+    var msgs = state.chatMessages || [];
+    var after = msgs.length ? msgs[msgs.length - 1].created_at : 0;
+    try {
+      var query = "?after=" + after + (key === "general" ? "" : "&with=" + encodeURIComponent(key));
+      var res = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/chat/messages" + query);
+      if (state.route.name !== "messages" || state.chatKey !== key || !state.company || state.company.id !== id) return;
+      var seen = {};
+      msgs.forEach(function (m) { seen[m.id] = true; });
+      var fresh = (res.messages || []).filter(function (m) { return !seen[m.id]; });
+      if (fresh.length) {
+        state.chatMessages = msgs.concat(fresh);
+        updateChatLog(false);
+      }
+      chatTick++;
+      if (chatTick % 3 === 0) {
+        var overview = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(id) + "/chat");
+        var before = JSON.stringify(state.chatOverview || []);
+        state.chatOverview = overview.conversations || [];
+        if (before !== JSON.stringify(state.chatOverview)) refreshChatList();
+      }
+    } catch (err) {
+      if (err.status === 401) return signedOut();
+    }
+  }
+
+  function refreshChatList() {
+    var listEl = document.querySelector(".chat-list");
+    if (!listEl) return;
+    var holder = document.createElement("div");
+    holder.innerHTML = renderTeamChat();
+    var fresh = holder.querySelector(".chat-list");
+    if (fresh) listEl.innerHTML = fresh.innerHTML;
+  }
+
+  async function sendTeamChat() {
+    var box = document.getElementById("chat-text");
+    var text = box ? box.value.trim() : "";
+    if (!text) return;
+    var errBox = document.getElementById("chat-error");
+    if (errBox) errBox.hidden = true;
+    var payload = { content: text };
+    if (state.chatKey !== "general") payload["with"] = state.chatKey;
+    box.value = "";
+    try {
+      var sent = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/chat/messages", payload);
+      state.chatMessages = (state.chatMessages || []).concat([sent.message]);
+      updateChatLog(true);
+      var key = state.chatKey;
+      state.chatOverview = (state.chatOverview || []).filter(function (c) { return c.key !== key; }).concat([
+        { key: key, last: { sender_id: state.user.id, preview: text.slice(0, 120), created_at: sent.message.created_at } },
+      ]);
+      refreshChatList();
+    } catch (err) {
+      if (err.status === 401) return signedOut();
+      box.value = text;
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent = errText(err);
+      }
+    }
+    box.focus();
+  }
+
+  // ---------- Roles page ----------
+  function permissionBoxes(prefix, selected, disabledAll) {
+    var mine = (state.rolesInfo && state.rolesInfo.my_permissions) || [];
+    return ALL_PERMS.map(function (name) {
+      var id = prefix + "-" + name;
+      var locked = disabledAll || (state.company.role !== "owner" && mine.indexOf(name) === -1);
+      return (
+        '<label class="perm" for="' + esc(id) + '"><input type="checkbox" id="' + esc(id) + '" name="perm" value="' + name + '"' + (selected.indexOf(name) !== -1 ? " checked" : "") + (locked ? " disabled" : "") + ">" +
+        '<span><span class="perm-n">' + esc(t("perm." + name)) + '</span><span class="perm-d">' + esc(t("perm." + name + ".d")) + "</span></span></label>"
+      );
+    }).join("");
+  }
+
+  function colorSwatches(prefix, current) {
+    return (
+      '<div class="swatches" role="radiogroup" aria-label="' + esc(t("roleColor")) + '">' +
+      ROLE_COLORS.map(function (color, index) {
+        var id = prefix + "-c" + index;
+        return '<label class="swatch" for="' + esc(id) + '" title="' + esc(color) + '"><input type="radio" id="' + esc(id) + '" name="color" value="' + color + '"' + (color === current ? " checked" : "") + '><span style="background:' + color + '"></span><span class="sr-only">' + esc(color) + "</span></label>";
+      }).join("") +
+      "</div>"
+    );
+  }
+
+  function renderRoles() {
+    var company = state.company;
+    var info = state.rolesInfo || { roles: [], can_manage: false };
+    var manage = !!info.can_manage;
+    var peopleHref = "#/companies/" + encodeURIComponent(company.id) + "/people";
+    var baseCard =
+      '<section class="card card-pad"><h2 class="card-title">' + esc(t("baseRoles")) + '</h2><div class="base-roles">' +
+      ["owner", "manager", "worker"].map(function (role) {
+        return '<div class="base-role">' + roleBadge(role) + '<p class="muted">' + esc(t("baseRole." + role)) + "</p></div>";
+      }).join("") +
+      "</div></section>";
+    var create = manage
+      ? '<section class="card card-pad" aria-labelledby="h-new-role"><h2 class="card-title" id="h-new-role">' + icon("i-plus", "icon-sm") + " " + esc(t("roleCreate")) + "</h2>" +
+        '<form class="stack role-form" data-form="role-new"><div class="form-error notice error" role="alert" hidden></div>' +
+        '<div class="field"><label for="role-new-name">' + esc(t("roleName")) + '</label><input class="input" id="role-new-name" name="name" maxlength="30" required placeholder="' + esc(t("roleNamePh")) + '"></div>' +
+        '<div class="field"><span class="label">' + esc(t("roleColor")) + "</span>" + colorSwatches("role-new", ROLE_COLORS[0]) + "</div>" +
+        '<fieldset class="perms"><legend class="label">' + esc(t("rolePerms")) + "</legend>" + permissionBoxes("role-new", [], false) + "</fieldset>" +
+        '<div><button class="btn btn-primary" type="submit">' + icon("i-plus", "icon-sm") + " " + esc(t("roleCreateGo")) + "</button></div></form></section>"
+      : '<div class="notice" role="note">' + icon("i-info") + "<span>" + esc(t("rolesReadOnly")) + "</span></div>";
+    var list = (info.roles || []).map(function (role) {
+      var count = (role.member_ids || []).length;
+      var names = (role.member_ids || []).map(function (id) {
+        var m = (state.members || []).filter(function (x) { return x.user_id === id; })[0];
+        return m ? m.display_name : null;
+      }).filter(Boolean);
+      var who = names.length ? names.join(", ") : t("roleNobody");
+      var editable = manage && canGrantRole(role);
+      var body = editable
+        ? '<form class="stack role-form" data-form="role-edit" data-id="' + esc(role.id) + '"><div class="form-error notice error" role="alert" hidden></div>' +
+          '<div class="field"><label for="role-' + esc(role.id) + '-name">' + esc(t("roleName")) + '</label><input class="input" id="role-' + esc(role.id) + '-name" name="name" maxlength="30" required value="' + esc(role.name) + '"></div>' +
+          '<div class="field"><span class="label">' + esc(t("roleColor")) + "</span>" + colorSwatches("role-" + role.id, role.color) + "</div>" +
+          '<fieldset class="perms"><legend class="label">' + esc(t("rolePerms")) + "</legend>" + permissionBoxes("role-" + role.id, role.permissions, false) + "</fieldset>" +
+          '<div class="row" style="justify-content:flex-start"><button class="btn btn-primary" type="submit">' + esc(t("save")) + '</button><button class="btn btn-ghost" type="button" data-action="delete-role" data-id="' + esc(role.id) + '" data-name="' + esc(role.name) + '">' + icon("i-trash", "icon-sm") + " " + esc(t("roleDelete")) + "</button></div></form>"
+        : '<ul class="perm-list">' + (role.permissions.length ? role.permissions.map(function (name) { return "<li>" + icon("i-check", "icon-sm") + " " + esc(t("perm." + name)) + "</li>"; }).join("") : "<li class=\"faint\">" + esc(t("roleNoPerms")) + "</li>") + "</ul>";
+      return (
+        '<details class="card role-card"' + (state.openRole === role.id ? " open" : "") + ' data-role="' + esc(role.id) + '"><summary><span class="role-dot" style="background:' + esc(role.color) + '" aria-hidden="true"></span><span class="role-t"><span class="n">' + esc(role.name) + '</span><span class="faint">' + esc(t("roleMembers", { n: count })) + " · " + esc(who) + "</span></span>" + icon("i-chevron", "icon-sm faint chev") + "</summary>" +
+        '<div class="role-body">' + body + "</div></details>"
+      );
+    }).join("");
+    return (
+      '<div class="page-head"><div><div class="eyebrow">' + esc(t("roles")) + "</div><h1>" + esc(t("rolesTitle")) + '</h1><p class="sub">' + esc(t("rolesLead")) + '</p></div><div class="page-actions"><a class="btn btn-secondary" href="' + peopleHref + '">' + icon("i-users", "icon-sm") + " " + esc(t("rolesToPeople")) + "</a></div></div>" +
+      '<div class="stack-lg">' + create +
+      '<section aria-labelledby="h-roles"><div class="card-head"><h2 class="card-title" id="h-roles">' + esc(t("customRoles")) + '</h2><span class="faint" style="font-size:var(--fd-text-sm)">' + esc(t("roleCount", { n: (info.roles || []).length })) + "</span></div>" +
+      (list ? '<div class="stack">' + list + "</div>" : '<div class="card empty-card"><h3 class="card-title">' + esc(t("rolesEmpty")) + '</h3><p class="muted">' + esc(t("rolesEmptyBody")) + "</p></div>") +
+      "</section>" + baseCard + "</div>"
+    );
+  }
+
+  function readRoleForm(form) {
+    var name = (form.querySelector('input[name="name"]') || {}).value || "";
+    var color = form.querySelector('input[name="color"]:checked');
+    var perms = Array.prototype.slice.call(form.querySelectorAll('input[name="perm"]:checked')).map(function (el) { return el.value; });
+    return { name: name, color: color ? color.value : ROLE_COLORS[0], permissions: perms };
+  }
+
+  function memberRolesModal() {
+    var target = (state.members || []).filter(function (m) { return m.user_id === state.rolesTarget; })[0];
+    if (!target) return '<dialog class="modal" id="member-roles-modal"></dialog>';
+    var roles = (state.rolesInfo && state.rolesInfo.roles) || [];
+    var have = target.custom_role_ids || [];
+    var rolesHref = "#/companies/" + encodeURIComponent(state.company.id) + "/roles";
+    var boxes = roles.length
+      ? roles.map(function (role) {
+          var id = "mr-" + role.id;
+          var locked = !canGrantRole(role);
+          return '<label class="perm" for="' + esc(id) + '"><input type="checkbox" id="' + esc(id) + '" name="member-role" value="' + esc(role.id) + '"' + (have.indexOf(role.id) !== -1 ? " checked" : "") + (locked ? " disabled" : "") + '><span><span class="perm-n"><span class="role-dot" style="background:' + esc(role.color) + '" aria-hidden="true"></span> ' + esc(role.name) + '</span><span class="perm-d">' + esc(role.permissions.length ? role.permissions.map(function (n) { return t("perm." + n); }).join(", ") : t("roleNoPerms")) + "</span></span></label>";
+        }).join("")
+      : '<p class="muted">' + esc(t("rolesEmptyBody")) + "</p>";
+    return (
+      '<dialog class="modal" id="member-roles-modal" aria-labelledby="mr-title"><form data-form="member-roles"><div class="modal-head"><h2 id="mr-title">' + esc(t("addRoleFor", { name: target.display_name })) + '</h2><button class="btn btn-ghost icon-btn sm" type="button" data-action="close" aria-label="' + esc(t("cancel")) + '">' + icon("i-x") + "</button></div>" +
+      '<div class="modal-body"><div id="form-error" class="notice error" role="alert" hidden></div><div class="stack">' + boxes + '</div><p style="margin-top:12px"><a href="' + rolesHref + '">' + icon("i-plus", "icon-sm") + " " + esc(t("roleCreate")) + "</a></p></div>" +
+      '<div class="modal-foot"><button class="btn btn-secondary" type="button" data-action="close">' + esc(t("cancel")) + '</button><button class="btn btn-primary" type="submit"' + (roles.length ? "" : " disabled") + ">" + esc(t("save")) + "</button></div></form></dialog>"
+    );
+  }
+
   function entryRow(tx, withActions) {
     var signed = tx.type === "income" ? huf(tx.amount, true) : huf(-tx.amount, true);
     var cls = tx.type === "income" ? "in" : "out";
@@ -1008,7 +1387,7 @@
 
   function ledgerRow(tx) {
     var signed = tx.type === "income" ? huf(tx.amount, true) : huf(-tx.amount, true);
-    return "<tr><td class=\"num\">" + esc(tx.entry_date) + "</td><td>" + roleish(tx.type) + '</td><td><span class="cat cat-' + tx.category + '"><i></i>' + esc(t("cat." + tx.category)) + "</span></td><td>" + esc(tx.note || "") + "</td><td>" + esc(personName(tx.created_by)) + '</td><td class="r amt num">' + esc(signed) + '</td><td class="r"><div class="row-actions"><button class="btn btn-ghost icon-btn sm" type="button" data-action="edit-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("edit")) + '">' + icon("i-pencil", "icon-sm") + '</button><button class="btn btn-ghost icon-btn sm" type="button" data-action="delete-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("deleteEntry")) + '">' + icon("i-trash", "icon-sm") + "</button></div></td></tr>";
+    return "<tr><td class=\"num\">" + esc(tx.entry_date) + "</td><td>" + roleish(tx.type) + '</td><td><span class="cat cat-' + tx.category + '"><i></i>' + esc(t("cat." + tx.category)) + "</span></td><td>" + esc(tx.note || "") + "</td><td>" + esc(personName(tx.created_by)) + '</td><td class="r amt num">' + esc(signed) + '</td><td class="r">' + (can("edit_money") ? '<div class="row-actions"><button class="btn btn-ghost icon-btn sm" type="button" data-action="edit-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("edit")) + '">' + icon("i-pencil", "icon-sm") + '</button><button class="btn btn-ghost icon-btn sm" type="button" data-action="delete-entry" data-id="' + esc(tx.id) + '" aria-label="' + esc(t("deleteEntry")) + '">' + icon("i-trash", "icon-sm") + "</button></div>" : "") + "</td></tr>";
   }
 
   function roleish(type) {
@@ -1063,9 +1442,10 @@
     var company = state.company;
     var isOwner = company.role === "owner";
     var isManager = company.role === "manager";
-    var seeEmail = isOwner || isManager;
+    var seeEmail = can("invite_people");
+    var manageRoles = can("manage_roles");
     var codeBlock = "";
-    if ((isOwner || isManager) && state.joinCode && state.joinCode.code) {
+    if (can("invite_people") && state.joinCode && state.joinCode.code) {
       codeBlock = joinCard(state.joinCode.code, {
         title: t("joinTitlePeople"),
         help: t("joinHelpPeople"),
@@ -1089,11 +1469,15 @@
     }
     var rows = state.members.map(function (member) {
       var self = member.user_id === state.user.id;
-      var canRemove = !self && ((isOwner && member.role !== "owner") || (isManager && member.role === "worker"));
+      var canRemove = !self && ((isOwner && member.role !== "owner") || (can("remove_members") && member.role === "worker"));
+      var chips = (member.custom_role_ids || []).map(roleById).filter(Boolean).map(roleChip).join("");
+      var addRole = manageRoles && member.role !== "owner"
+        ? '<button class="btn btn-secondary btn-sm add-role" type="button" data-action="member-roles" data-user="' + esc(member.user_id) + '" aria-label="' + esc(t("addRoleFor", { name: member.display_name })) + '">' + icon("i-plus", "icon-sm") + " " + esc(t("addRole")) + "</button>"
+        : "";
       var removeBtn = canRemove
         ? '<button class="btn btn-ghost icon-btn sm" type="button" data-action="remove" data-user="' + esc(member.user_id) + '" data-name="' + esc(member.display_name) + '" aria-label="' + esc(t("remove") + " " + member.display_name) + '">' + icon("i-x", "icon-sm") + "</button>"
         : "";
-      return { member: member, self: self, removeBtn: removeBtn };
+      return { member: member, self: self, removeBtn: removeBtn, chips: chips, addRole: addRole };
     });
     var desktop =
       '<div class="table-wrap only-desktop"><table class="table"><caption class="sr-only">' + esc(t("membersTitle")) + "</caption><thead><tr><th scope=\"col\">" + esc(t("col.name")) + "</th><th scope=\"col\">" + esc(t("col.role")) + "</th><th scope=\"col\">" + esc(t("col.joined")) + '</th><th scope="col" class="r">' + esc(t("col.change")) + "</th></tr></thead><tbody>" +
@@ -1103,7 +1487,7 @@
           return (
             "<tr><td><div class=\"person\"><span class=\"avatar lg " + avatarClass(member.user_id) + '" aria-hidden="true">' + esc(initials(member.display_name)) + '</span><div><div class="n">' + esc(member.display_name) + (row.self ? ' <span class="faint" style="font-weight:400">' + esc(t("you")) + "</span>" : "") + "</div>" +
             (seeEmail ? '<div class="e">' + esc(member.email || "") + "</div>" : "") +
-            "</div></div></td><td>" + roleBadge(member.role) + '</td><td class="num muted">' + esc(formatWhen(member.joined_at)) + '</td><td class="r"><div class="row-actions" style="align-items:center;gap:8px">' + roleControl(member, "") + row.removeBtn + "</div></td></tr>"
+            "</div></div></td><td><div class=\"role-cell\">" + roleBadge(member.role) + row.chips + row.addRole + '</div></td><td class="num muted">' + esc(formatWhen(member.joined_at)) + '</td><td class="r"><div class="row-actions" style="align-items:center;gap:8px">' + roleControl(member, "") + row.removeBtn + "</div></td></tr>"
           );
         })
         .join("") +
@@ -1116,7 +1500,7 @@
           return (
             '<div class="member-mobile"><div class="person"><span class="avatar ' + avatarClass(member.user_id) + '" aria-hidden="true">' + esc(initials(member.display_name)) + '</span><div><div class="n">' + esc(member.display_name) + (row.self ? " " + esc(t("you")) : "") + "</div>" +
             (seeEmail && member.email ? '<div class="e">' + esc(member.email) + "</div>" : "") +
-            "</div></div><div class=\"row\" style=\"margin-top:8px\">" + roleBadge(member.role) + "<span class=\"faint\">" + esc(formatWhen(member.joined_at)) + "</span></div>" +
+            "</div></div><div class=\"role-cell\" style=\"margin-top:8px\">" + roleBadge(member.role) + row.chips + row.addRole + "</div><div class=\"faint\" style=\"margin-top:6px;font-size:var(--fd-text-xs)\">" + esc(formatWhen(member.joined_at)) + "</div>" +
             '<div class="member-actions" style="margin-top:8px">' + roleControl(member, "-m") + row.removeBtn + "</div></div>"
           );
         })
@@ -1146,7 +1530,7 @@
       (isOwner ? '<div class="page-actions"><button class="btn btn-secondary" type="button" data-action="open-rename">' + icon("i-pencil") + " " + esc(t("editName")) + "</button></div>" : "") +
       "</div><div class=\"stack-lg\">" + codeBlock +
       '<section aria-labelledby="h-mem"><div class="card-head"><h2 class="card-title" id="h-mem">' + esc(t("membersTitle")) + '</h2><span class="faint" style="font-size:var(--fd-text-sm)">' + esc(t("cap", { n: company.member_count })) + "</span></div>" +
-      desktop + mobile + "</section><div class=\"grid-2 even\">" + transfer + leave + "</div>" + danger + "</div>"
+      desktop + mobile + "</section><div class=\"grid-2 even\">" + transfer + leave + "</div>" + danger + "</div>" + memberRolesModal()
     );
   }
 
@@ -1321,6 +1705,45 @@
           await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks", taskPayload);
         }
         state.editingTask = null;
+        queueFlash(t("saved"));
+        await navigate();
+      } else if (kind === "team-chat") {
+        await sendTeamChat();
+      } else if (kind === "role-new" || kind === "role-edit") {
+        var roleData = readRoleForm(form);
+        var roleErr = form.querySelector(".form-error");
+        if (roleErr) roleErr.hidden = true;
+        try {
+          if (kind === "role-new") {
+            var made = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/roles", roleData);
+            state.openRole = made.role.id;
+          } else {
+            state.openRole = form.getAttribute("data-id");
+            await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id) + "/roles/" + encodeURIComponent(state.openRole), roleData);
+          }
+        } catch (roleFail) {
+          if (roleFail.status === 401) return signedOut();
+          if (roleErr) {
+            roleErr.hidden = false;
+            roleErr.textContent = errText(roleFail);
+            return;
+          }
+          throw roleFail;
+        }
+        queueFlash(t("saved"));
+        await navigate();
+      } else if (kind === "member-roles") {
+        var picked = Array.prototype.slice.call(form.querySelectorAll('input[name="member-role"]:checked')).map(function (el) { return el.value; });
+        var targetId = state.rolesTarget;
+        var targetMember = (state.members || []).filter(function (m) { return m.user_id === targetId; })[0];
+        // Keep roles the caller may not change (they are disabled in the form).
+        (targetMember && targetMember.custom_role_ids || []).forEach(function (id) {
+          var r = roleById(id);
+          if (r && !canGrantRole(r) && picked.indexOf(id) === -1) picked.push(id);
+        });
+        await FirmaDeskApi.put("/api/companies/" + encodeURIComponent(state.company.id) + "/members/" + encodeURIComponent(targetId) + "/roles", { role_ids: picked });
+        state.rolesTarget = null;
+        closeDialogs();
         queueFlash(t("saved"));
         await navigate();
       } else if (kind === "ai-entries") {
@@ -1505,6 +1928,12 @@
       if (actionEl.disabled) return;
       state.moneyOffset = Number(actionEl.getAttribute("data-offset")) || 0;
       await reloadMoney();
+    } else if (action === "member-roles") {
+      state.rolesTarget = actionEl.getAttribute("data-user");
+      render();
+      openDialog("member-roles-modal");
+    } else if (action === "delete-role") {
+      ask(t("roleDeleteTitle", { name: actionEl.getAttribute("data-name") || "" }), t("roleDeleteBody"), t("roleDelete"), { type: "delete-role", id: actionEl.getAttribute("data-id") });
     } else if (action === "ai-entry-drop") {
       if (state.aiEntry && state.aiEntry.entries) {
         state.aiEntry.entries.splice(Number(actionEl.getAttribute("data-index")) || 0, 1);
@@ -1599,6 +2028,9 @@
       } else if (pending.type === "delete-task") {
         await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/tasks/" + encodeURIComponent(pending.id));
         state.editingTask = null;
+      } else if (pending.type === "delete-role") {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/roles/" + encodeURIComponent(pending.id));
+        state.openRole = null;
       } else if (pending.type === "transfer") {
         await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/transfer", { new_owner_user_id: pending.userId });
       }
@@ -1700,6 +2132,13 @@
         render();
       });
   });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (!event.target || event.target.id !== "chat-text") return;
+    event.preventDefault();
+    sendTeamChat();
+  });
+
   document.addEventListener("submit", function (event) {
     onSubmit(event);
   });

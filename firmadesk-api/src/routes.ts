@@ -15,6 +15,9 @@ import { passwordMatches, hashPassword } from "./password.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
 import { deleteAiMessages, getAi, listAiMessages, postAiMessage } from "./advisor.ts";
 import { postAiEntries } from "./entry-assist.ts";
+import { chatOverview, listChatMessages, postChatMessage } from "./chat.ts";
+import { type Permission, permissionList, requireAccess, requirePermission } from "./permissions.ts";
+import { createRole, deleteRole, listRoles, memberRoleIds, patchRole, putMemberRoles } from "./roles.ts";
 import { createTask, deleteTask, listTasks, myOpenTasks, patchTask } from "./tasks.ts";
 import { parseCompanyName, parseDisplayName, parseEmail, parseLanguage, parsePassword } from "./validate.ts";
 
@@ -44,16 +47,18 @@ function asNumber(value: unknown): number {
   return typeof value === "number" ? value : Number(value);
 }
 
-function companyJson(company: CompanyRow, role: Role, memberCount: number) {
-  return {
+function companyJson(company: CompanyRow, role: Role, memberCount: number, permissions?: Permission[]) {
+  const out: Record<string, unknown> = {
     id: company.id,
     name: company.name,
-    currency: company.currency,
+    currency: "USD",
     created_at: company.created_at,
     ai_enabled: company.ai_enabled === 1,
     member_count: memberCount,
     role,
   };
+  if (permissions) out.permissions = permissions;
+  return out;
 }
 
 async function requireJoinKey(env: Env): Promise<string> {
@@ -340,7 +345,8 @@ async function getCompany(request: Request, env: Env, companyId: string): Promis
   const ctx = await requireMembership(env, user.id, companyId);
   const tasks = await myOpenTasks(env, companyId, user.id);
   const home: Record<string, unknown> = { my_open_tasks: tasks };
-  if (ctx.membership.role !== "worker") {
+  const access = await requireAccess(env, companyId, user.id);
+  if (access.permissions.has("invite_people")) {
     const active = await env.DB.prepare(
       `SELECT code_ciphertext, code_iv, role_on_join FROM join_codes
        WHERE company_id = ? AND revoked_at IS NULL AND role_on_join = 'worker'
@@ -353,9 +359,9 @@ async function getCompany(request: Request, env: Env, companyId: string): Promis
       const plain = await decryptCode(active.code_ciphertext, active.code_iv, key);
       home.join_code = { code: hyphenate(plain), role_on_join: active.role_on_join };
     }
-    await attachHomeMoney(env, companyId, home);
   }
-  return json(200, { company: companyJson(ctx.company, ctx.membership.role, ctx.memberCount), home });
+  if (access.permissions.has("view_money")) await attachHomeMoney(env, companyId, home);
+  return json(200, { company: companyJson(ctx.company, ctx.membership.role, ctx.memberCount, permissionList(access)), home });
 }
 
 async function patchCompany(request: Request, env: Env, companyId: string): Promise<Response> {
@@ -387,10 +393,10 @@ async function deleteCompany(request: Request, env: Env, companyId: string): Pro
   if (ctx.membership.role !== "owner") fail(403, "forbidden");
   const body = await readJson(request);
   if (body.confirm_name !== ctx.company.name) {
-    fail(400, "invalid_field", "A megerősítéshez a cég pontos nevét kell beírni.");
+    fail(400, "invalid_field", "Type the company's exact name to confirm.");
   }
   const tables = await env.DB.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_messages', 'ai_usage')",
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_messages', 'ai_usage', 'chat_messages', 'member_roles', 'company_roles')",
   ).all<{ name: string }>();
   const names = new Set((tables.results ?? []).map((row) => row.name));
   const statements: D1PreparedStatement[] = [];
@@ -400,6 +406,9 @@ async function deleteCompany(request: Request, env: Env, companyId: string): Pro
   }
   if (names.has("ai_messages")) {
     statements.push(env.DB.prepare("DELETE FROM ai_messages WHERE company_id = ?").bind(companyId));
+  }
+  for (const table of ["chat_messages", "member_roles", "company_roles"]) {
+    if (names.has(table)) statements.push(env.DB.prepare(`DELETE FROM ${table} WHERE company_id = ?`).bind(companyId));
   }
   statements.push(
     env.DB.prepare("DELETE FROM transaction_audit WHERE company_id = ?").bind(companyId),
@@ -506,8 +515,8 @@ async function joinCompany(request: Request, env: Env): Promise<Response> {
 
 async function getJoinCode(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  const ctx = await requireMembership(env, user.id, companyId);
-  if (ctx.membership.role === "worker") fail(403, "forbidden");
+  await requireMembership(env, user.id, companyId);
+  await requirePermission(env, companyId, user.id, "invite_people");
   const row = await env.DB.prepare(
     `SELECT code_ciphertext, code_iv, role_on_join, use_count, created_at FROM join_codes
      WHERE company_id = ? AND revoked_at IS NULL AND role_on_join = 'worker'
@@ -574,8 +583,12 @@ async function listMembers(request: Request, env: Env, companyId: string): Promi
   )
     .bind(companyId)
     .all<{ user_id: string; role: Role; joined_at: number; display_name: string; email: string }>();
-  const includeEmail = ctx.membership.role !== "worker";
-  return json(200, { members: (rows.results ?? []).map((row) => memberJson(row, includeEmail)) });
+  const access = await requireAccess(env, companyId, user.id);
+  const includeEmail = access.permissions.has("invite_people");
+  const roleIds = await memberRoleIds(env, companyId);
+  return json(200, {
+    members: (rows.results ?? []).map((row) => ({ ...memberJson(row, includeEmail), custom_role_ids: roleIds.get(row.user_id) ?? [] })),
+  });
 }
 
 async function patchMember(request: Request, env: Env, companyId: string, targetId: string): Promise<Response> {
@@ -613,17 +626,23 @@ async function deleteMember(request: Request, env: Env, companyId: string, targe
     .bind(companyId, targetId)
     .first<{ user_id: string; role: Role }>();
   if (!caller || !target) fail(404, "not_found");
+  const removeMembership = () =>
+    env.DB.batch([
+      env.DB.prepare("DELETE FROM member_roles WHERE company_id = ? AND user_id = ?").bind(companyId, targetId),
+      env.DB.prepare("DELETE FROM memberships WHERE company_id = ? AND user_id = ?").bind(companyId, targetId),
+    ]);
   if (target.user_id === user.id) {
     if (target.role === "owner") fail(409, "owner_must_transfer");
-    await env.DB.prepare("DELETE FROM memberships WHERE company_id = ? AND user_id = ?").bind(companyId, targetId).run();
+    await removeMembership();
     return empty();
   }
   if (target.role === "owner") fail(403, "cannot_modify_owner");
+  const access = await requireAccess(env, companyId, user.id);
   const allowed =
     (caller.role === "owner" && (target.role === "manager" || target.role === "worker")) ||
-    (caller.role === "manager" && target.role === "worker");
+    (access.permissions.has("remove_members") && target.role === "worker");
   if (!allowed) fail(403, "forbidden");
-  await env.DB.prepare("DELETE FROM memberships WHERE company_id = ? AND user_id = ?").bind(companyId, targetId).run();
+  await removeMembership();
   return empty();
 }
 
@@ -686,6 +705,14 @@ const routes: Route[] = [
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai$/, handler: (req, env, m) => getAi(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => listAiMessages(req, env, m[1]!) },
   { method: "POST", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => postAiMessage(req, env, m[1]!) },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/chat$/, handler: (req, env, m) => chatOverview(req, env, m[1]!) },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/chat\/messages$/, handler: (req, env, m) => listChatMessages(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/chat\/messages$/, handler: (req, env, m) => postChatMessage(req, env, m[1]!) },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/roles$/, handler: (req, env, m) => listRoles(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/roles$/, handler: (req, env, m) => createRole(req, env, m[1]!) },
+  { method: "PATCH", re: /^\/api\/companies\/([^/]+)\/roles\/([^/]+)$/, handler: (req, env, m) => patchRole(req, env, m[1]!, m[2]!) },
+  { method: "DELETE", re: /^\/api\/companies\/([^/]+)\/roles\/([^/]+)$/, handler: (req, env, m) => deleteRole(req, env, m[1]!, m[2]!) },
+  { method: "PUT", re: /^\/api\/companies\/([^/]+)\/members\/([^/]+)\/roles$/, handler: (req, env, m) => putMemberRoles(req, env, m[1]!, m[2]!) },
   { method: "POST", re: /^\/api\/companies\/([^/]+)\/ai\/entries$/, handler: (req, env, m) => postAiEntries(req, env, m[1]!) },
   { method: "DELETE", re: /^\/api\/companies\/([^/]+)\/ai\/messages$/, handler: (req, env, m) => deleteAiMessages(req, env, m[1]!) },
   { method: "GET", re: /^\/api\/companies\/([^/]+)\/members$/, handler: (req, env, m) => listMembers(req, env, m[1]!) },

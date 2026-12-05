@@ -1,3 +1,4 @@
+import { requireAccess } from "./permissions.ts";
 import { requireUser, type Role, type UserRow } from "./auth.ts";
 import { budapestParts, entryDateAllowed } from "./dates.ts";
 import { empty, fail, json, readJson } from "./http.ts";
@@ -61,12 +62,10 @@ function taskJson(row: TaskRow) {
   };
 }
 
-async function requireMember(env: Env, user: UserRow, companyId: string): Promise<Role> {
-  const row = await env.DB.prepare("SELECT role FROM memberships WHERE user_id = ? AND company_id = ?")
-    .bind(user.id, companyId)
-    .first<{ role: Role }>();
-  if (!row) fail(404, "not_found");
-  return row.role;
+/** True when the member may create, edit, and delete any task. */
+async function canManageTasks(env: Env, user: UserRow, companyId: string): Promise<boolean> {
+  const access = await requireAccess(env, companyId, user.id);
+  return access.permissions.has("manage_tasks");
 }
 
 async function loadOne(env: Env, companyId: string, taskId: string): Promise<TaskRow | null> {
@@ -131,7 +130,7 @@ export async function myOpenTasks(env: Env, companyId: string, userId: string) {
 
 export async function listTasks(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  await requireMember(env, user, companyId);
+  await requireAccess(env, companyId, user.id);
   const url = new URL(request.url);
   const statusQuery = url.searchParams.get("status");
   if (statusQuery != null && !STATUSES.includes(statusQuery as Status)) fail(400, "invalid_status");
@@ -154,8 +153,7 @@ export async function listTasks(request: Request, env: Env, companyId: string): 
 
 export async function createTask(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  const role = await requireMember(env, user, companyId);
-  if (role === "worker") fail(403, "forbidden");
+  if (!(await canManageTasks(env, user, companyId))) fail(403, "forbidden");
   const body = await readJson(request);
   const title = parseTitle(body.title);
   const description = "description" in body ? parseDescription(body.description) : null;
@@ -182,12 +180,12 @@ export async function createTask(request: Request, env: Env, companyId: string):
 
 export async function patchTask(request: Request, env: Env, companyId: string, taskId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  const role = await requireMember(env, user, companyId);
+  const manage = await canManageTasks(env, user, companyId);
   const current = await loadOne(env, companyId, taskId);
   if (!current) fail(404, "not_found");
   const body = await readJson(request);
   const workerFields = ["title", "description", "assignee_id", "due_date"].filter((key) => key in body);
-  if (role === "worker") {
+  if (!manage) {
     if (current.assignee_id !== user.id) fail(403, "forbidden");
     if (workerFields.length > 0 || Object.keys(body).some((key) => key !== "status")) fail(403, "forbidden");
     if (!("status" in body)) fail(400, "invalid_field");
@@ -220,8 +218,7 @@ export async function patchTask(request: Request, env: Env, companyId: string, t
 
 export async function deleteTask(request: Request, env: Env, companyId: string, taskId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  const role = await requireMember(env, user, companyId);
-  if (role === "worker") fail(403, "forbidden");
+  if (!(await canManageTasks(env, user, companyId))) fail(403, "forbidden");
   const current = await loadOne(env, companyId, taskId);
   if (!current) fail(404, "not_found");
   await env.DB.prepare("DELETE FROM tasks WHERE company_id = ? AND id = ?").bind(companyId, taskId).run();
