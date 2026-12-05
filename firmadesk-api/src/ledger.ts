@@ -1,3 +1,4 @@
+import { requirePermission } from "./permissions.ts";
 import { requireUser, type Role, type UserRow } from "./auth.ts";
 import {
   CATEGORIES,
@@ -70,13 +71,9 @@ export function toLedgerRow(row: DbTx): LedgerRow {
   };
 }
 
-async function requireMoney(env: Env, user: UserRow, companyId: string): Promise<Role> {
-  const row = await env.DB.prepare("SELECT role FROM memberships WHERE user_id = ? AND company_id = ?")
-    .bind(user.id, companyId)
-    .first<{ role: Role }>();
-  if (!row) fail(404, "not_found");
-  if (row.role === "worker") fail(403, "forbidden");
-  return row.role;
+/** view_money to read the ledger and analytics; edit_money to change entries. */
+async function requireMoney(env: Env, user: UserRow, companyId: string, permission: "view_money" | "edit_money" = "view_money") {
+  return requirePermission(env, companyId, user.id, permission);
 }
 
 function rejectForeignCurrency(body: Record<string, unknown>) {
@@ -193,7 +190,7 @@ export async function listTransactions(request: Request, env: Env, companyId: st
 
 export async function createTransaction(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  await requireMoney(env, user, companyId);
+  await requireMoney(env, user, companyId, "edit_money");
   const body = await readJson(request);
   rejectForeignCurrency(body);
   const type = parseType(body.type);
@@ -237,7 +234,7 @@ export async function getTransaction(request: Request, env: Env, companyId: stri
 
 export async function patchTransaction(request: Request, env: Env, companyId: string, txId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  await requireMoney(env, user, companyId);
+  await requireMoney(env, user, companyId, "edit_money");
   const existing = await loadOne(env, companyId, txId);
   if (!existing) fail(404, "not_found");
   const body = await readJson(request);
@@ -272,7 +269,7 @@ export async function patchTransaction(request: Request, env: Env, companyId: st
 
 export async function deleteTransaction(request: Request, env: Env, companyId: string, txId: string): Promise<Response> {
   const user = await requireUser(request, env);
-  await requireMoney(env, user, companyId);
+  await requireMoney(env, user, companyId, "edit_money");
   const existing = await loadOne(env, companyId, txId);
   if (!existing) fail(404, "not_found");
   const now = Date.now();

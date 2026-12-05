@@ -1,4 +1,5 @@
 import { requireUser, type Role } from "./auth.ts";
+import { memberAccess } from "./permissions.ts";
 import { CATEGORIES, type Category, type TxType } from "./analytics.ts";
 import { MODEL_ID, textFromModel, usageDay } from "./advisor.ts";
 import { budapestParts, entryDateAllowed } from "./dates.ts";
@@ -275,7 +276,8 @@ async function requireMoneyMember(env: Env, userId: string, companyId: string) {
     .bind(userId, companyId)
     .first<{ role: Role; ai_enabled: number; language: string }>();
   if (!row) fail(404, "not_found");
-  if (row.role === "worker") fail(403, "forbidden");
+  const access = await memberAccess(env, companyId, userId);
+  if (!access || !access.permissions.has("edit_money")) fail(403, "forbidden");
   // The site is English-only now.
   return { aiEnabled: row.ai_enabled === 1, language: "en" as "hu" | "en" };
 }

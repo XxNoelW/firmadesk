@@ -191,3 +191,75 @@ footer.lp a { color: var(--fd-ink-2); }
 h1:focus, h1:focus-visible, #main:focus, #main:focus-visible { outline: none; box-shadow: none; }
 .who > div { min-width: 0; }
 .who .n, .who .e { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 168px; }
+
+/* ---------- Team chat ---------- */
+.chat-page-head { margin-bottom: 0; }
+.chat-app { display: grid; gap: var(--fd-s-4); grid-template-columns: minmax(0, 1fr); height: calc(100dvh - 250px); min-height: 420px; }
+@media (min-width: 800px) { .chat-app { grid-template-columns: 260px minmax(0, 1fr); height: calc(100dvh - 210px); } }
+@media (max-width: 799px) {
+  .chat-app { height: calc(100dvh - 230px - var(--fd-bottombar-h)); }
+  .chat-app:not(.open) .chat-thread { display: none; }
+  .chat-app.open .chat-list { display: none; }
+}
+.chat-list { padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.chat-sec { font-size: var(--fd-text-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-ink-3); padding: 12px 10px 6px; }
+.chat-item { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: var(--fd-r-sm); color: var(--fd-ink-2); text-decoration: none; min-height: 48px; }
+.chat-item:hover { background: var(--fd-sunken); color: var(--fd-ink); }
+.chat-item.active { background: var(--fd-accent-soft); color: var(--fd-ink); }
+.chat-item-t { display: grid; min-width: 0; }
+.chat-item-t .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-item-t .p { font-size: var(--fd-text-xs); color: var(--fd-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-hash { width: 26px; height: 26px; border-radius: 8px; display: inline-grid; place-items: center; background: var(--fd-sunken); color: var(--fd-ink-2); font-weight: 700; flex: none; }
+.chat-hash.lg { width: 56px; height: 56px; border-radius: 50%; font-size: 26px; }
+.chat-none { font-size: var(--fd-text-sm); padding: 6px 10px; }
+.chat-thread { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.chat-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--fd-border); }
+.chat-head h2 { font-size: var(--fd-text-base); margin: 0; }
+.chat-head p { margin: 0; font-size: var(--fd-text-xs); }
+.chat-back .flip { transform: rotate(180deg); }
+.chat-log { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; }
+.chat-empty { margin: auto; text-align: center; color: var(--fd-ink-3); display: grid; justify-items: center; gap: 10px; max-width: 320px; }
+.cmsg { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 6px 4px; border-radius: var(--fd-r-xs); margin-top: 8px; }
+.cmsg.cont { margin-top: 0; padding-top: 1px; padding-bottom: 1px; }
+.cmsg:hover { background: var(--fd-sunken); }
+.cmsg-head { display: flex; gap: 8px; align-items: baseline; }
+.cmsg-head .n { font-weight: 700; }
+.cmsg-head .tm { font-size: var(--fd-text-xs); color: var(--fd-ink-3); }
+.cmsg-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.chat-composer { margin: 0 12px 12px; box-shadow: none; }
+.chat-composer .btn-primary { color: var(--fd-on-accent); }
+#chat-error { margin: 0 12px 8px; }
+
+/* ---------- Roles ---------- */
+.role-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: var(--fd-r-pill); border: 1px solid var(--fd-border-strong); font-size: var(--fd-text-xs); font-weight: 600; background: var(--fd-surface); white-space: nowrap; }
+.role-chip i, .role-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.role-dot { width: 14px; height: 14px; vertical-align: -2px; }
+.role-cell { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.add-role { min-height: 28px; height: 28px; padding: 0 10px; font-size: var(--fd-text-xs); }
+.role-card summary { display: flex; align-items: center; gap: 12px; padding: 16px 18px; cursor: pointer; list-style: none; }
+.role-card summary::-webkit-details-marker { display: none; }
+.role-card[open] .chev { transform: rotate(90deg); }
+.role-t { display: grid; flex: 1; min-width: 0; }
+.role-t .n { font-weight: 700; }
+.role-t .faint { font-size: var(--fd-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role-body { padding: 0 18px 18px; border-top: 1px solid var(--fd-border); padding-top: 16px; }
+.perms { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+@media (min-width: 800px) { .perms { grid-template-columns: 1fr 1fr; } }
+.perms legend { margin-bottom: 8px; }
+.perm { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--fd-border); border-radius: var(--fd-r-sm); background: var(--fd-surface); cursor: pointer; }
+.perm input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--fd-accent); flex: none; }
+.perm input:disabled + span { opacity: .55; }
+.perm > span { display: grid; gap: 2px; }
+.perm-n { font-weight: 600; font-size: var(--fd-text-sm); }
+.perm-d { font-size: var(--fd-text-xs); color: var(--fd-ink-3); }
+.perm-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: var(--fd-text-sm); }
+.perm-list li { display: flex; gap: 8px; align-items: center; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { position: relative; cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.swatch span:first-of-type { display: block; width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--fd-surface); box-shadow: 0 0 0 1px var(--fd-border-strong); }
+.swatch input:checked + span { box-shadow: 0 0 0 2px var(--fd-ink); }
+.swatch input:focus-visible + span { outline: 2px solid var(--fd-accent); outline-offset: 2px; }
+.base-roles { display: grid; gap: 12px; margin-top: 12px; }
+@media (min-width: 800px) { .base-roles { grid-template-columns: repeat(3, 1fr); } }
+.base-role p { margin: 8px 0 0; font-size: var(--fd-text-sm); }

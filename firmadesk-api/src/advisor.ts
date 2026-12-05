@@ -1,4 +1,5 @@
 import { requireUser, type Role, type UserRow } from "./auth.ts";
+import { memberAccess } from "./permissions.ts";
 import { computeAnalytics, type LedgerRow } from "./analytics.ts";
 import { budapestParts } from "./dates.ts";
 import { empty, fail, json, readJson } from "./http.ts";
@@ -92,6 +93,8 @@ export function buildContext(input: {
   members: ContextMember[];
   tasks: ContextTask[];
   money: ContextMoney | null;
+  /** Defaults to "not a worker"; custom roles can grant view_money to anyone. */
+  includeMoney?: boolean;
 }): Record<string, unknown> {
   const open = input.tasks
     .filter((task) => task.status !== "done")
@@ -118,7 +121,8 @@ export function buildContext(input: {
     })),
     open_tasks: open,
   };
-  if (input.role !== "worker" && input.money) {
+  const includeMoney = input.includeMoney ?? input.role !== "worker";
+  if (includeMoney && input.money) {
     context.money = {
       cash_position: roundToTen(input.money.cash),
       this_month_income: roundToTen(input.money.thisIncome),
@@ -239,7 +243,7 @@ async function usageCounts(env: Env, companyId: string, userId: string, day: str
   return { ...counts, remaining: remainingToday(counts.userCompany, counts.userDay, counts.companyDay) };
 }
 
-async function contextFor(env: Env, companyId: string, role: Role, companyName: string) {
+async function contextFor(env: Env, companyId: string, role: Role, companyName: string, includeMoney: boolean) {
   const members = await env.DB.prepare(
     `SELECT u.display_name, m.role
      FROM memberships m JOIN users u ON u.id = m.user_id
@@ -257,7 +261,7 @@ async function contextFor(env: Env, companyId: string, role: Role, companyName: 
     .bind(companyId)
     .all<{ title: string; status: "todo" | "in_progress" | "done"; due_date: string | null; assignee_name: string | null }>();
   let money: ContextMoney | null = null;
-  if (role !== "worker") {
+  if (includeMoney) {
     const txs = await env.DB.prepare(
       "SELECT id, type, amount, entry_date, category, note, created_by, created_at FROM transactions WHERE company_id = ?",
     )
@@ -296,6 +300,7 @@ async function contextFor(env: Env, companyId: string, role: Role, companyName: 
       dueDate: task.due_date,
     })),
     money,
+    includeMoney,
   });
 }
 
@@ -377,7 +382,8 @@ export async function postAiMessage(request: Request, env: Env, companyId: strin
   const refusal = refusalFor(content, member.language);
   let reply = refusal;
   if (!reply) {
-    const context = await contextFor(env, companyId, member.role, member.name);
+    const access = await memberAccess(env, companyId, user.id);
+    const context = await contextFor(env, companyId, member.role, member.name, !!access?.permissions.has("view_money"));
     const messages = [
       { role: "system", content: systemPrompt(member.language) },
       { role: "system", content: "Context JSON:\n" + JSON.stringify(context) },
