@@ -49,6 +49,12 @@ export function roundToThousand(amount: number): number {
   return sign * Math.round(Math.abs(amount) / 1000) * 1000;
 }
 
+/** Dollar totals sent to the model are rounded to the nearest $10. */
+export function roundToTen(amount: number): number {
+  const sign = amount < 0 ? -1 : 1;
+  return sign * Math.round(Math.abs(amount) / 10) * 10;
+}
+
 export function usageDay(now: Date = new Date()): string {
   return budapestParts(now).iso;
 }
@@ -104,7 +110,7 @@ export function buildContext(input: {
     }));
   const context: Record<string, unknown> = {
     company_name: input.companyName,
-    currency: "HUF",
+    currency: "USD",
     member_count: input.members.length,
     members: input.members.map((member) => ({
       first_name: firstToken(member.displayName),
@@ -114,11 +120,11 @@ export function buildContext(input: {
   };
   if (input.role !== "worker" && input.money) {
     context.money = {
-      cash_position: roundToThousand(input.money.cash),
-      this_month_income: roundToThousand(input.money.thisIncome),
-      this_month_expense: roundToThousand(input.money.thisExpense),
-      this_month_net: roundToThousand(input.money.thisNet),
-      last_month_net: roundToThousand(input.money.lastNet),
+      cash_position: roundToTen(input.money.cash),
+      this_month_income: roundToTen(input.money.thisIncome),
+      this_month_expense: roundToTen(input.money.thisExpense),
+      this_month_net: roundToTen(input.money.thisNet),
+      last_month_net: roundToTen(input.money.lastNet),
     };
   }
   return context;
@@ -187,7 +193,8 @@ async function requireMember(env: Env, user: UserRow, companyId: string): Promis
     role: row.role,
     aiEnabled: row.ai_enabled === 1,
     name: row.name,
-    language: row.language === "en" ? "en" : "hu",
+    // The site is English-only now.
+    language: "en",
   };
 }
 
@@ -243,7 +250,7 @@ async function contextFor(env: Env, companyId: string, role: Role, companyName: 
       id: row.id,
       type: row.type,
       amount: Number(row.amount),
-      currency: "HUF",
+      currency: "USD",
       entry_date: row.entry_date,
       category: row.category,
       note: row.note,
@@ -280,7 +287,7 @@ async function complete(env: Env, content: string, messages: { role: string; con
     if (env.AI_MOCK === "fail" || content === "__provider_down__") {
       throw new Error("mock_failure");
     }
-    return "A nyitott feladatok alapján tudok segíteni a következő lépésben.";
+    return "Based on the open tasks, I can help with the next step.";
   }
   const ai = env.AI as AiBinding | undefined;
   if (!ai || typeof ai.run !== "function") throw new Error("ai_unset");

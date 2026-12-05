@@ -167,7 +167,7 @@ async function register(request: Request, env: Env): Promise<Response> {
       `INSERT INTO users (id, email, email_normalized, password_hash, password_salt, display_name, language, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, email, email, hashed.hash, hashed.salt, displayName, language === "missing" ? "hu" : language, now)
+      .bind(id, email, email, hashed.hash, hashed.salt, displayName, language === "missing" ? "en" : language, now)
       .run();
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
@@ -181,7 +181,7 @@ async function register(request: Request, env: Env): Promise<Response> {
     password_hash: hashed.hash,
     password_salt: hashed.salt,
     display_name: displayName,
-    language: language === "missing" ? "hu" : language,
+    language: language === "missing" ? "en" : language,
     created_at: now,
   };
   const token = await createSession(env.DB, id, now);
@@ -311,7 +311,7 @@ async function createCompany(request: Request, env: Env): Promise<Response> {
     name,
     created_by: user.id,
     created_at: now,
-    currency: "HUF",
+    currency: "USD",
     ai_enabled: 0,
   };
   await env.DB.batch([

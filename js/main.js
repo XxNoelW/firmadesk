@@ -11,7 +11,7 @@
     flash: "",
     flashKind: "info",
     preview: null,
-    signupLang: "hu",
+    signupLang: "en",
     pending: null,
     routeKey: "",
     analytics: null,
@@ -83,7 +83,7 @@
 
   function formatWhen(ms) {
     try {
-      return new Intl.DateTimeFormat(FirmaDeskI18n.lang() === "en" ? "en-GB" : "hu-HU", {
+      return new Intl.DateTimeFormat("en-US", {
         timeZone: "Europe/Budapest",
         year: "numeric",
         month: "short",
@@ -104,12 +104,7 @@
   }
 
   function langToggle() {
-    var lang = FirmaDeskI18n.lang();
-    return (
-      '<div class="seg lang" role="group" aria-label="' + esc(t("lang.group")) + '">' +
-      '<button type="button" data-lang="hu" aria-pressed="' + (lang === "hu") + '">HU</button>' +
-      '<button type="button" data-lang="en" aria-pressed="' + (lang === "en") + '">EN</button></div>'
-    );
+    return "";
   }
 
   function queueFlash(message) {
@@ -383,9 +378,6 @@
       ? '<div class="field"><label for="dn">' + esc(t("displayName")) + '</label><input class="input" id="dn" name="display_name" autocomplete="name" required minlength="2" maxlength="40" placeholder="' + esc(t("displayPh")) + '"><span class="hint">' + esc(t("displayHint")) + "</span></div>" +
         '<div class="field"><label for="email">' + esc(t("email")) + '</label><input class="input" id="email" name="email" type="email" autocomplete="email" required placeholder="' + esc(t("emailPh")) + '"></div>' +
         '<div class="field"><label for="pw">' + esc(t("password")) + '</label><input class="input" id="pw" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="200" placeholder="' + esc(t("passwordPh")) + '"></div>' +
-        '<div class="field"><span class="label">' + esc(t("language")) + '</span><div class="seg" role="group" aria-label="' + esc(t("language")) + '" style="justify-self:start">' +
-        '<button type="button" data-signup-lang="hu" aria-pressed="' + (lang === "hu") + '">' + esc(t("hungarian")) + "</button>" +
-        '<button type="button" data-signup-lang="en" aria-pressed="' + (lang === "en") + '">' + esc(t("english")) + "</button></div></div>" +
         '<button class="btn btn-primary btn-lg btn-block" type="submit">' + esc(t("createAccount")) + "</button>" +
         '<p class="hint" style="text-align:center">' + esc(t("termsNote")) + " " +
         '<a href="index.html#privacy">' + esc(t("privacy")) + "</a> · <a href=\"index.html#terms\">" + esc(t("terms")) + "</a></p>"
@@ -580,7 +572,7 @@
   }
 
   function huf(amount, signed) {
-    var text = FirmaDeskMoney.formatAmount(amount, FirmaDeskI18n.lang());
+    var text = FirmaDeskMoney.formatAmount(amount);
     if (signed && amount > 0) return "+" + text;
     return text;
   }
@@ -593,7 +585,7 @@
   function monthShort(ym) {
     var bits = ym.split("-");
     var date = new Date(Date.UTC(Number(bits[0]), Number(bits[1]) - 1, 1));
-    return new Intl.DateTimeFormat(FirmaDeskI18n.lang() === "en" ? "en-GB" : "hu-HU", {
+    return new Intl.DateTimeFormat("en-US", {
       month: "short",
       timeZone: "UTC",
     }).format(date);
@@ -1039,7 +1031,7 @@
       '<div class="seg-type" role="radiogroup" aria-label="' + esc(t("col.type")) + '">' +
       '<label><input type="radio" name="entry-type" value="income"' + (type === "income" ? " checked" : "") + "><span>" + icon("i-down", "icon-sm") + " " + esc(t("income")) + "</span></label>" +
       '<label><input type="radio" name="entry-type" value="expense"' + (type === "expense" ? " checked" : "") + "><span>" + icon("i-up", "icon-sm") + " " + esc(t("expense")) + "</span></label></div>" +
-      '<div class="form-grid cols-2"><div class="field"><label for="entry-amount">' + esc(t("amount")) + '</label><div class="input-affix"><input class="input num" id="entry-amount" inputmode="numeric" value="' + (tx ? esc(String(tx.amount)) : "") + '"><span class="affix">Ft</span></div></div>' +
+      '<div class="form-grid cols-2"><div class="field"><label for="entry-amount">' + esc(t("amount")) + '</label><div class="input-affix"><input class="input num" id="entry-amount" inputmode="numeric" value="' + (tx ? esc(String(tx.amount)) : "") + '"><span class="affix">$</span></div></div>' +
       '<div class="field"><label for="entry-date">' + esc(t("entryDate")) + '</label><input class="input" id="entry-date" type="date" value="' + esc(tx ? tx.entry_date : today) + '"></div></div>' +
       '<div class="field"><label for="entry-category">' + esc(t("category")) + '</label><select class="select" id="entry-category">' + options + "</select></div>" +
       '<div class="field"><label for="entry-note">' + esc(t("note")) + ' <span class="faint">' + esc(t("noteOptional")) + '</span></label><input class="input" id="entry-note" maxlength="500" value="' + esc(tx && tx.note ? tx.note : "") + '" placeholder="' + esc(t("notePh")) + '"></div></div>' +
@@ -1173,7 +1165,6 @@
       '<form class="card card-pad" data-form="profile" style="display:grid;gap:16px"><h2 class="card-title">' + esc(t("displayName")) + "</h2>" +
       '<div id="form-error" class="notice error" role="alert" hidden></div>' +
       '<div class="field"><label for="settings-name">' + esc(t("displayName")) + '</label><input class="input" id="settings-name" value="' + esc(state.user.display_name) + '" required minlength="2" maxlength="40"></div>' +
-      '<div class="field"><span class="label">' + esc(t("language")) + "</span>" + langToggle() + "</div>" +
       '<button class="btn btn-primary" type="submit">' + esc(t("save")) + "</button></form>" +
       '<form class="card card-pad" data-form="password" style="display:grid;gap:16px"><h2 class="card-title">' + esc(t("changePassword")) + "</h2>" +
       '<div class="field"><label for="current-password">' + esc(t("currentPassword")) + '</label><input class="input" id="current-password" type="password" autocomplete="current-password" required></div>' +
@@ -1259,7 +1250,7 @@
           email: data.get("email"),
           password: data.get("password"),
           display_name: data.get("display_name"),
-          language: state.signupLang || FirmaDeskI18n.lang(),
+          language: "en",
         });
         acceptSession(created);
         location.hash = "#/home";
@@ -1342,7 +1333,7 @@
         state.aiEntry = null;
         render();
         try {
-          state.aiEntry = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/ai/entries", { content: text, language: FirmaDeskI18n.lang() });
+          state.aiEntry = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/ai/entries", { content: text });
         } catch (aiErr) {
           if (aiErr.status === 401) return signedOut();
           state.aiEntryError = errText(aiErr);
@@ -1381,7 +1372,7 @@
       display_name: payload.user.display_name,
       language: payload.user.language,
     });
-    FirmaDeskI18n.set(payload.user.language || "hu");
+    FirmaDeskI18n.set("en");
     state.signupLang = FirmaDeskI18n.lang();
   }
 
@@ -1743,7 +1734,7 @@
       try {
         var me = await FirmaDeskApi.get("/api/me");
         state.user = me.user;
-        FirmaDeskI18n.set(me.user.language || "hu");
+        FirmaDeskI18n.set("en");
         state.signupLang = FirmaDeskI18n.lang();
         persistUser();
       } catch (err) {

@@ -316,7 +316,7 @@ test("companies, join codes, permissions, transfer, and delete", async () => {
   const typo = await api("POST", "/api/joins/preview", { code: "7K2M-Q9PL" }, other.token);
   assert.equal(typo.status, 404);
   assert.equal(typo.body?.error, "invalid_code");
-  assert.equal(typo.body?.message, "Érvénytelen vagy visszavont kód.");
+  assert.equal(typo.body?.message, "Invalid or revoked code.");
   const malformed = await api("POST", "/api/joins/preview", { code: "OOOO-OOOO" }, other.token);
   assert.equal(malformed.status, 400);
   assert.equal(malformed.body?.error, "invalid_code_format");
@@ -413,7 +413,7 @@ test("companies, join codes, permissions, transfer, and delete", async () => {
   assert.equal((rotated.body as Record<string, unknown>).use_count, 0);
   const oldPreview = await api("POST", "/api/joins/preview", { code }, other.token);
   assert.equal(oldPreview.status, 404);
-  assert.equal(oldPreview.body?.message, "Érvénytelen vagy visszavont kód.");
+  assert.equal(oldPreview.body?.message, "Invalid or revoked code.");
   const newPreview = await api("POST", "/api/joins/preview", { code: newCode }, other.token);
   assert.equal(newPreview.status, 200);
 

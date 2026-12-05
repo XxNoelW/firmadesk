@@ -34,7 +34,7 @@ export type ProposedEntry = {
 
 export const OFF_TOPIC = {
   hu: "Én csak pénzügyi tételeket rögzítek (bevételt és kiadást). Írd meg, mennyit kerestetek vagy költöttetek, például: „Kerestünk 300 000 Ft-ot, anyagra elment 100 000.” Más kérdéssel fordulj a Tanácsadóhoz.",
-  en: "I only add money entries (income and expenses). Tell me what you earned or spent, for example: “We earned 300,000, spent 100,000 on materials.” For anything else, ask the Advisor.",
+  en: "I only add money entries (income and expenses). Tell me what you earned or spent, for example: “We earned $3,000 at the fair, spent $800 on materials.” For anything else, ask the Advisor.",
 } as const;
 
 export const FOUND = {
@@ -87,7 +87,7 @@ export function parseAmountToken(digits: string, suffix: string | undefined): nu
 const INCOME_WORDS =
   /(keres|bev[eé]tel|eladt|eladás|elad|kapt|befoly|befizet|nyert|t[aá]mogat|szponz|fizettek nekünk|earn|income|revenue|sold|sale|received|got paid|made|profit|donat|sponsor|grant)/i;
 const EXPENSE_WORDS =
-  /(k[oö]lt|kiad|vesz[ií]t|vesztet|fizett[üu]nk|kifizet|vett[üu]nk|v[aá]s[aá]rol|ment el|elment|b[eé]rlet|sz[aá]ml|spent|spend|lost|lose|paid|pay|bought|buy|cost|expense|fee|rent|bill)/i;
+  /(bukt|k[oö]lt|kiad|vesz[ií]t|vesztet|fizett[üu]nk|kifizet|vett[üu]nk|v[aá]s[aá]rol|ment el|elment|b[eé]rlet|sz[aá]ml|spent|spend|lost|lose|paid|pay|bought|buy|cost|expense|fee|rent|bill)/i;
 
 const CATEGORY_RULES: Array<[RegExp, Category]> = [
   [/(anyag|alapanyag|eszk[oö]z|kell[eé]k|nyomtat|papír|material|supplies|stock|ingredient|equipment)/i, "materials"],
@@ -177,10 +177,10 @@ export function ruleParse(text: string, todayIso: string): ProposedEntry[] {
 export function entryPrompt(language: "hu" | "en", todayIso: string): string {
   return [
     "You convert a short message from a small student company into ledger entries. You do nothing else.",
-    `Today is ${todayIso} (Europe/Budapest). All amounts are Hungarian forint (HUF); ignore any currency sign and keep the number.`,
+    `Today is ${todayIso} (Europe/Budapest). All amounts are US dollars; ignore any currency sign and keep the number as whole dollars (round cents).`,
     'Reply with JSON only, no prose, exactly in this shape: {"entries":[{"type":"income"|"expense","amount":integer,"category":"sales"|"materials"|"travel"|"fees"|"other","entry_date":"YYYY-MM-DD","note":string}]}',
     "Earned, sold, received, got, won, bevétel, kerestünk, eladtunk, kaptunk mean income. Spent, lost, paid, bought, kiadás, költöttünk, vesztettünk, fizettünk, vettünk mean expense.",
-    "Amounts are whole numbers: 300k or 300e or 300 ezer = 300000, 1,5 millió = 1500000.",
+    "Amounts are whole numbers: 300k = 300000, 1.5 million = 1500000, $2,500 = 2500.",
     "Use today's date unless the message names a date (yesterday = the day before today). Never use a future date beyond tomorrow.",
     `Write the note in ${language === "en" ? "English" : "Hungarian"}, at most 8 words, describing the entry.`,
     'If the message is not about money the company earned or spent, or has no amount, reply {"entries":[]}.',
@@ -284,7 +284,8 @@ async function requireMoneyMember(env: Env, userId: string, companyId: string) {
     .first<{ role: Role; ai_enabled: number; language: string }>();
   if (!row) fail(404, "not_found");
   if (row.role === "worker") fail(403, "forbidden");
-  return { aiEnabled: row.ai_enabled === 1, language: (row.language === "en" ? "en" : "hu") as "hu" | "en" };
+  // The site is English-only now.
+  return { aiEnabled: row.ai_enabled === 1, language: "en" as "hu" | "en" };
 }
 
 export async function postAiEntries(request: Request, env: Env, companyId: string): Promise<Response> {
@@ -292,7 +293,7 @@ export async function postAiEntries(request: Request, env: Env, companyId: strin
   const member = await requireMoneyMember(env, user.id, companyId);
   const body = await readJson(request);
   const content = parseEntryContent(body.content);
-  const language = body.language === "en" || body.language === "hu" ? body.language : member.language;
+  const language = member.language;
   const limited = await rateLimit(env.DB, "ai_entries", clientIp(request), user.id, 30);
   if (!limited.ok) fail(429, "rate_limited", undefined, { "Retry-After": String(limited.retryAfter) });
 
