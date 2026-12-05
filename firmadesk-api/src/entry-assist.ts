@@ -1,6 +1,6 @@
 import { requireUser, type Role } from "./auth.ts";
 import { CATEGORIES, type Category, type TxType } from "./analytics.ts";
-import { MODEL_ID, usageDay } from "./advisor.ts";
+import { MODEL_ID, textFromModel, usageDay } from "./advisor.ts";
 import { budapestParts, entryDateAllowed } from "./dates.ts";
 import { fail, json, readJson } from "./http.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
@@ -232,16 +232,6 @@ type AiBinding = {
   run: (model: string, input: unknown, options?: { rejectIfBusy?: boolean }) => Promise<unknown>;
 };
 
-function modelText(result: unknown): string {
-  if (typeof result === "string") return result;
-  if (result && typeof result === "object" && "response" in result) {
-    const response = (result as { response?: unknown }).response;
-    if (typeof response === "string") return response;
-    if (response && typeof response === "object") return JSON.stringify(response);
-  }
-  return "";
-}
-
 async function modelParse(env: Env, content: string, language: "hu" | "en", todayIso: string): Promise<ProposedEntry[] | null> {
   if (env.AI_MOCK) {
     if (env.AI_MOCK === "fail") return null;
@@ -258,12 +248,14 @@ async function modelParse(env: Env, content: string, language: "hu" | "en", toda
           { role: "system", content: entryPrompt(language, todayIso) },
           { role: "user", content },
         ],
-        max_tokens: 600,
+        max_tokens: 2000,
         temperature: 0,
       },
       { rejectIfBusy: true },
     );
-    return sanitizeModelEntries(extractJson(modelText(result)), todayIso);
+    const entries = sanitizeModelEntries(extractJson(textFromModel(result)), todayIso);
+    if (!entries) console.log(JSON.stringify({ event: "entry_ai_unparsed" }));
+    return entries;
   } catch (err) {
     console.log(JSON.stringify({ event: "entry_ai_unavailable", error: err instanceof Error ? err.name : "error" }));
     return null;

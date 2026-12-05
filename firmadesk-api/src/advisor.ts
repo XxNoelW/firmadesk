@@ -169,12 +169,29 @@ type AiBinding = {
   run: (model: string, input: { messages: { role: string; content: string }[]; max_tokens?: number }, options?: { rejectIfBusy?: boolean }) => Promise<unknown>;
 };
 
-function textFromModel(result: unknown): string {
+/**
+ * Reads the reply text from a Workers AI result. Older models return
+ * { response: "..." }; Gemma 4 returns the OpenAI chat shape
+ * { choices: [{ message: { content: "..." } }] }.
+ */
+export function textFromModel(result: unknown): string {
   if (typeof result === "string") return result.trim();
-  if (result && typeof result === "object" && "response" in result) {
-    const response = (result as { response?: unknown }).response;
-    if (typeof response === "string") return response.trim();
+  if (!result || typeof result !== "object") return "";
+  const value = result as { response?: unknown; choices?: unknown; result?: unknown };
+  if (typeof value.response === "string") return value.response.trim();
+  if (value.response && typeof value.response === "object") return JSON.stringify(value.response);
+  if (Array.isArray(value.choices) && value.choices.length > 0) {
+    const first = value.choices[0] as { message?: { content?: unknown }; text?: unknown };
+    const content = first?.message?.content ?? first?.text;
+    if (typeof content === "string") return content.trim();
+    if (Array.isArray(content)) {
+      return content
+        .map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+        .join("")
+        .trim();
+    }
   }
+  if (value.result && typeof value.result === "object") return textFromModel(value.result);
   return "";
 }
 
@@ -293,7 +310,8 @@ async function complete(env: Env, content: string, messages: { role: string; con
   if (!ai || typeof ai.run !== "function") throw new Error("ai_unset");
   const started = Date.now();
   try {
-    const result = await ai.run(MODEL_ID, { messages, max_tokens: 700 }, { rejectIfBusy: true });
+    // Gemma 4 spends part of the budget on hidden reasoning, so allow room for it.
+    const result = await ai.run(MODEL_ID, { messages, max_tokens: 2000 }, { rejectIfBusy: true });
     const text = textFromModel(result);
     if (!text) throw new Error("empty_model");
     return text;
