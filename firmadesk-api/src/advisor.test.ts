@@ -9,6 +9,7 @@ import {
   remainingToday,
   roundToThousand,
   roundToTen,
+  textFromModel,
   systemPrompt,
   usageDay,
   USER_COMPANY_CAP,
@@ -110,4 +111,16 @@ test("canned questions about tax, law, and investment are refused", () => {
   assert.match(refusalFor("What stock should we invest in?", "en") ?? "", /can’t give tax, legal, or investment advice/);
   assert.equal(refusalFor("Bontsd fel feladatokra a hétvégi vásárt.", "hu"), null);
   assert.equal(refusalFor("Hogyan osszuk el a szerepeket?", "hu"), null);
+});
+
+test("reads both Workers AI reply shapes", () => {
+  assert.equal(textFromModel({ response: " hi " }), "hi");
+  assert.equal(
+    textFromModel({ id: "x", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "{\"entries\":[]}", reasoning_content: "..." } }] }),
+    "{\"entries\":[]}",
+  );
+  assert.equal(textFromModel({ choices: [{ message: { content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] } }] }), "ab");
+  assert.equal(textFromModel({ result: { response: "wrapped" } }), "wrapped");
+  assert.equal(textFromModel(null), "");
+  assert.equal(textFromModel({ choices: [] }), "");
 });
