@@ -151,7 +151,67 @@ async function enforceLimit(db: D1Database, action: string, request: Request, id
   if (!result.ok) fail(429, "rate_limited", undefined, { "Retry-After": String(result.retryAfter) });
 }
 
+// Sign-up and password log-in are off in production: FirmaDesk uses EDUW Account
+// (one account for every EDUW site). The local test suite still uses them.
+function passwordAuthAllowed(env: Env): void {
+  if (env.TEST_PASSWORD_AUTH !== "on") fail(410, "use_eduw");
+}
+
+// The only addresses EDUW may send people back to for FirmaDesk.
+const EDUW_REDIRECTS = ["https://xxnoelw.github.io/firmadesk/"];
+const LOCAL_REDIRECT = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//;
+
+// "Sign in with EDUW": the browser brings a one-time code from the EDUW Account
+// page; we swap it (with the PKCE verifier) for the person, then start a
+// normal FirmaDesk session.
+async function eduwLogin(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request);
+  const code = body.code, verifier = body.code_verifier, redirectUri = body.redirect_uri;
+  if (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,200}$/.test(code)) fail(400, "eduw_failed");
+  if (typeof verifier !== "string" || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)) fail(400, "eduw_failed");
+  if (typeof redirectUri !== "string" || !(EDUW_REDIRECTS.some((r) => redirectUri.startsWith(r)) || LOCAL_REDIRECT.test(redirectUri))) fail(400, "eduw_failed");
+  await enforceLimit(env.DB, "eduw", request, "-");
+  if (!env.ACCOUNTS) fail(503, "eduw_failed");
+  const data = await env.ACCOUNTS.exchange({ client_id: "firmadesk", code, code_verifier: verifier, redirect_uri: redirectUri });
+  const account = data?.account;
+  if (!account || typeof account.id !== "string") fail(401, "eduw_failed");
+  const email = parseEmail(account.email);
+  if (!email) fail(401, "eduw_failed");
+  if (!account.email_verified) fail(403, "eduw_unverified");
+
+  const cols = "id, email, email_normalized, password_hash, password_salt, display_name, language, created_at";
+  let user = await env.DB.prepare(`SELECT ${cols} FROM users WHERE eduw_id = ?`).bind(account.id).first<UserRow>();
+  if (!user) {
+    const existing = await env.DB.prepare(`SELECT ${cols}, eduw_id FROM users WHERE email_normalized = ?`).bind(email).first<UserRow & { eduw_id: string | null }>();
+    if (existing) {
+      // Same verified email already has a FirmaDesk account: link it, keep its companies.
+      if (existing.eduw_id && existing.eduw_id !== account.id) fail(409, "eduw_failed");
+      await env.DB.prepare("UPDATE users SET eduw_id = ? WHERE id = ? AND eduw_id IS NULL").bind(account.id, existing.id).run();
+      user = existing;
+    } else {
+      const now = Date.now();
+      const raw = typeof account.name === "string" ? account.name : "";
+      const displayName = parseDisplayName(raw.slice(0, 40)) ?? parseDisplayName(email.split("@")[0]!.slice(0, 40)) ?? "EDUW user";
+      user = { id: crypto.randomUUID(), email, email_normalized: email, password_hash: "", password_salt: "", display_name: displayName, language: "en", created_at: now };
+      try {
+        await env.DB.prepare(
+          `INSERT INTO users (id, email, email_normalized, password_hash, password_salt, display_name, language, created_at, eduw_id)
+           VALUES (?, ?, ?, '', '', ?, 'en', ?, ?)`,
+        ).bind(user.id, email, email, displayName, now, account.id).run();
+      } catch (err) {
+        if (err instanceof Error && err.message.includes("UNIQUE")) fail(409, "eduw_failed");
+        throw err;
+      }
+    }
+  }
+  const now = Date.now();
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?").bind(user.id, now).run();
+  const token = await createSession(env.DB, user.id, now);
+  return json(200, { token, user: publicUser(user) });
+}
+
 async function register(request: Request, env: Env): Promise<Response> {
+  passwordAuthAllowed(env);
   const body = await readJson(request);
   const email = parseEmail(body.email);
   if (!email) fail(400, "invalid_email");
@@ -194,6 +254,7 @@ async function register(request: Request, env: Env): Promise<Response> {
 }
 
 async function login(request: Request, env: Env): Promise<Response> {
+  passwordAuthAllowed(env);
   const body = await readJson(request);
   const email = parseEmail(body.email);
   if (!email) fail(400, "invalid_email");
@@ -223,6 +284,13 @@ async function logout(request: Request, env: Env): Promise<Response> {
 
 async function me(request: Request, env: Env): Promise<Response> {
   const user = await requireUser(request, env);
+  // Counts as a visit on the PayHub Accounts tab (same visit within 30 minutes).
+  try {
+    const row = await env.DB.prepare("SELECT eduw_id FROM users WHERE id = ?").bind(user.id).first<{ eduw_id: string | null }>();
+    if (row?.eduw_id && env.ACCOUNTS) await env.ACCOUNTS.seen(row.eduw_id, "firmadesk");
+  } catch {
+    // Visit counting must never block FirmaDesk.
+  }
   return json(200, { user: publicUser(user) });
 }
 
@@ -655,6 +723,7 @@ type Route = {
 const routes: Route[] = [
   { method: "POST", re: /^\/api\/register$/, handler: (req, env) => register(req, env) },
   { method: "POST", re: /^\/api\/login$/, handler: (req, env) => login(req, env) },
+  { method: "POST", re: /^\/api\/eduw-login$/, handler: (req, env) => eduwLogin(req, env) },
   { method: "POST", re: /^\/api\/logout$/, handler: (req, env) => logout(req, env) },
   { method: "GET", re: /^\/api\/me$/, handler: (req, env) => me(req, env) },
   { method: "PATCH", re: /^\/api\/me$/, handler: (req, env) => patchMe(req, env) },

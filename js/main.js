@@ -415,17 +415,12 @@
   function renderAuth(which) {
     var signup = which === "signup";
     var lang = state.signupLang || FirmaDeskI18n.lang();
-    var fields = signup
-      ? '<div class="field"><label for="dn">' + esc(t("displayName")) + '</label><input class="input" id="dn" name="display_name" autocomplete="name" required minlength="2" maxlength="40" placeholder="' + esc(t("displayPh")) + '"><span class="hint">' + esc(t("displayHint")) + "</span></div>" +
-        '<div class="field"><label for="email">' + esc(t("email")) + '</label><input class="input" id="email" name="email" type="email" autocomplete="email" required placeholder="' + esc(t("emailPh")) + '"></div>' +
-        '<div class="field"><label for="pw">' + esc(t("password")) + '</label><input class="input" id="pw" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="200" placeholder="' + esc(t("passwordPh")) + '"></div>' +
-        '<button class="btn btn-primary btn-lg btn-block" type="submit">' + esc(t("createAccount")) + "</button>" +
-        '<p class="hint" style="text-align:center">' + esc(t("termsNote")) + " " +
-        '<a href="index.html#privacy">' + esc(t("privacy")) + "</a> · <a href=\"index.html#terms\">" + esc(t("terms")) + "</a></p>"
-      : '<div class="field"><label for="email">' + esc(t("email")) + '</label><input class="input" id="email" name="email" type="email" autocomplete="email" required placeholder="' + esc(t("emailPh")) + '"></div>' +
-        '<div class="field"><label for="pw">' + esc(t("password")) + '</label><input class="input" id="pw" name="password" type="password" autocomplete="current-password" required></div>' +
-        '<p class="hint" id="pwe">' + esc(t("passwordHint")) + "</p>" +
-        '<button class="btn btn-primary btn-lg btn-block" type="submit">' + esc(t("login")) + "</button>";
+    // One EDUW Account for every EDUW site: no separate FirmaDesk password.
+    var fields =
+      '<button class="btn btn-primary btn-lg btn-block" type="button" data-action="eduw">' + esc(t("eduw.continue")) + "</button>" +
+      '<p class="hint" style="text-align:center">' + esc(t("eduw.hint")) + "</p>" +
+      (signup ? '<p class="hint" style="text-align:center">' + esc(t("termsNote")) + " " +
+        '<a href="index.html#privacy">' + esc(t("privacy")) + "</a> · <a href=\"index.html#terms\">" + esc(t("terms")) + "</a></p>" : "");
     return (
       '<div class="auth"><aside class="auth-art" aria-hidden="true"><div class="grid"></div>' +
       logo("index.html") +
@@ -434,7 +429,7 @@
       '<div class="auth-main"><div class="auth-top">' + logo("index.html", "m") + langToggle() + "</div>" +
       '<main class="auth-card" id="main"><h1 class="display">' + esc(signup ? t("signupTitle") : t("signinTitle")) + "</h1>" +
       '<p class="sub">' + esc(signup ? t("signupLead") : t("signinLead")) + "</p>" +
-      '<div id="form-error" class="notice error" role="alert" hidden></div>' +
+      flashHtml() + '<div id="form-error" class="notice error" role="alert" hidden></div>' +
       '<form data-form="' + which + '" novalidate>' + fields + "</form>" +
       '<p class="alt">' + (signup
         ? esc(t("haveAccount")) + ' <a href="#/signin">' + esc(t("login")) + "</a>"
@@ -1625,20 +1620,7 @@
     var kind = form.getAttribute("data-form");
     var data = new FormData(form);
     try {
-      if (kind === "signin") {
-        var logged = await FirmaDeskApi.post("/api/login", { email: data.get("email"), password: data.get("password") });
-        acceptSession(logged);
-        location.hash = "#/home";
-      } else if (kind === "signup") {
-        var created = await FirmaDeskApi.post("/api/register", {
-          email: data.get("email"),
-          password: data.get("password"),
-          display_name: data.get("display_name"),
-          language: "en",
-        });
-        acceptSession(created);
-        location.hash = "#/home";
-      } else if (kind === "create") {
+      if (kind === "create") {
         var made = await FirmaDeskApi.post("/api/companies", { name: data.get("name") });
         localStorage.setItem("firmadesk.currentCompany.v1", made.company.id);
         location.hash = "#/companies/" + encodeURIComponent(made.company.id);
@@ -1836,6 +1818,17 @@
   }
 
   async function onClick(event) {
+    var eduwBtn = event.target.closest('[data-action="eduw"]');
+    if (eduwBtn) {
+      eduwBtn.disabled = true;
+      try {
+        await FirmaDeskAuth.eduwStart();
+      } catch (err) {
+        eduwBtn.disabled = false;
+        showError(t("err.eduw_failed"));
+      }
+      return;
+    }
     var signupLang = event.target.closest("[data-signup-lang]");
     if (signupLang) {
       state.signupLang = signupLang.getAttribute("data-signup-lang");
@@ -2168,6 +2161,19 @@
   async function boot() {
     FirmaDeskI18n.init();
     state.signupLang = FirmaDeskI18n.lang();
+    var back = FirmaDeskAuth.eduwReturn();
+    if (back === "bad") {
+      state.flash = t("err.eduw_failed");
+      state.flashKind = "error";
+    } else if (back) {
+      try {
+        acceptSession(await FirmaDeskApi.post("/api/eduw-login", back));
+        location.hash = "#/home";
+      } catch (err) {
+        state.flash = errText(err);
+        state.flashKind = "error";
+      }
+    }
     var session = FirmaDeskAuth.load();
     if (session) {
       try {
@@ -2184,7 +2190,7 @@
         }
       }
     }
-    if (!location.hash) location.hash = state.user ? "#/home" : "#/signin";
+    if (!location.hash || (state.user && /^#\/sign(in|up)$/.test(location.hash))) location.hash = state.user ? "#/home" : "#/signin";
     else await navigate();
   }
 

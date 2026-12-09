@@ -34,7 +34,7 @@ async function waitReady(): Promise<void> {
 
 before(async () => {
   persist = await mkdtemp(path.join(tmpdir(), "firmadesk-tasks-"));
-  await writeFile(path.join(ROOT, ".dev.vars"), `JOIN_CODE_KEY=${KEY}\n`);
+  await writeFile(path.join(ROOT, ".dev.vars"), `JOIN_CODE_KEY=${KEY}\nTEST_PASSWORD_AUTH=on\n`);
   await execFileAsync(
     path.join(ROOT, "node_modules", ".bin", "wrangler"),
     ["d1", "migrations", "apply", "firmadesk-db", "--local", "--persist-to", persist],

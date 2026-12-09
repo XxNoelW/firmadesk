@@ -12,6 +12,14 @@ interface Env {
   AI_MOCK?: string;
   /** 32-byte AES-GCM key, hex-encoded (64 hex characters). Required for join codes. */
   JOIN_CODE_KEY?: string;
-  /** Optional. Unused in Phase 1; auth works without it. */
-  AGENTMAIL_API_KEY?: string;
+  /** payhub's private Accounts entrypoint (EDUW Account): sign-in codes and visit counts. */
+  ACCOUNTS?: {
+    exchange(body: { client_id: string; code: string; code_verifier: string; redirect_uri: string }): Promise<{
+      error?: string;
+      account?: { id: string; email: string; email_verified: boolean; name: string };
+    }>;
+    seen(accountId: string, site: string): Promise<void>;
+  };
+  /** Test-only: "on" keeps the old email/password sign-up for the local test suite. Never set in production. */
+  TEST_PASSWORD_AUTH?: string;
 }

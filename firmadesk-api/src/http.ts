@@ -42,6 +42,9 @@ export const MESSAGES: Record<string, string> = {
   method_not_allowed: "This HTTP method is not allowed.",
   body_too_large: "That request was too large.",
   internal_error: "Something went wrong. Try again.",
+  use_eduw: "FirmaDesk now uses EDUW Account. Tap \"Sign in with EDUW\".",
+  eduw_failed: "Signing in with EDUW didn't work. Please try again.",
+  eduw_unverified: "Please confirm your email in your EDUW account first.",
 };
 
 export const BODY_LIMIT = 8192;
