@@ -16,6 +16,11 @@
 	"ai": {
 		"binding": "AI"
 	},
+	// EDUW Account lives in the "payhub" worker: FirmaDesk asks it privately to
+	// turn a sign-in code into a person, and reports visits for the Accounts tab.
+	"services": [
+		{ "binding": "ACCOUNTS", "service": "payhub", "entrypoint": "Accounts" }
+	],
 	"d1_databases": [
 		{
 			"binding": "DB",
