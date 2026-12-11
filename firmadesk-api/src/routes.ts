@@ -1,5 +1,6 @@
 import { bearerToken, createSession, publicUser, requireUser, type Role, type UserRow } from "./auth.ts";
 import { companyWipeStatements, forgetUser } from "./account-delete.ts";
+import { companyPlan } from "./plan.ts";
 import { sha256Hex } from "./bytes.ts";
 import { empty, fail, json, MEMBER_CAP, MEMBERSHIP_CAP, OWNED_CAP, readJson } from "./http.ts";
 import { allocateCode, decryptCode, hyphenate, joinKeyOrNull, normalizeJoinCode } from "./join-code.ts";
@@ -456,6 +457,7 @@ async function patchCompany(request: Request, env: Env, companyId: string): Prom
   }
   if (hasAi) {
     if (typeof body.ai_enabled !== "boolean") fail(400, "invalid_field");
+    if (body.ai_enabled && !(await companyPlan(env, companyId)).superCompany) fail(403, "plan_required");
     const flag = body.ai_enabled ? 1 : 0;
     await env.DB.prepare("UPDATE companies SET ai_enabled = ? WHERE id = ?").bind(flag, companyId).run();
     ctx.company.ai_enabled = flag;

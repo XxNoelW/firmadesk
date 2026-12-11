@@ -20,6 +20,7 @@ export const MESSAGES: Record<string, string> = {
   invalid_assignee: "That assignee is not a member of this company.",
   task_limit: "This company has reached the task limit (1000).",
   ai_disabled: "The company owner has turned the advisor off.",
+  plan_required: "This needs Super Company. The company owner can get it on the EDUW Account page.",
   ai_cap_reached: "The advisor has no messages left for today.",
   ai_unavailable: "The advisor is unavailable right now. Try again later.",
   invalid_role_name: "A role name must be 1 to 30 characters.",

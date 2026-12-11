@@ -20,6 +20,7 @@ interface Env {
     }>;
     seen(accountId: string, site: string): Promise<void>;
     exists(accountId: string): Promise<boolean>;
+    plan(accountId: string): Promise<{ tier: string | null; unlocks: string[]; ultra: boolean }>;
   };
   /** Test-only: "on" keeps the old email/password sign-up for the local test suite. Never set in production. */
   TEST_PASSWORD_AUTH?: string;

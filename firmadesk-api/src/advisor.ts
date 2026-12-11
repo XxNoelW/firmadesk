@@ -4,6 +4,7 @@ import { computeAnalytics, type LedgerRow } from "./analytics.ts";
 import { budapestParts } from "./dates.ts";
 import { empty, fail, json, readJson } from "./http.ts";
 import { clientIp, rateLimit } from "./rate-limit.ts";
+import { companyPlan, ULTRA_AI_FACTOR, UPGRADE_URL } from "./plan.ts";
 
 /**
  * One place to change the Workers AI model.
@@ -60,10 +61,10 @@ export function usageDay(now: Date = new Date()): string {
   return budapestParts(now).iso;
 }
 
-export function remainingToday(userCompanyCount: number, userDayCount: number, companyDayCount: number): number {
+export function remainingToday(userCompanyCount: number, userDayCount: number, companyDayCount: number, factor = 1): number {
   return Math.max(
     0,
-    Math.min(USER_COMPANY_CAP - userCompanyCount, USER_DAY_CAP - userDayCount, COMPANY_DAY_CAP - companyDayCount),
+    Math.min(USER_COMPANY_CAP * factor - userCompanyCount, USER_DAY_CAP * factor - userDayCount, COMPANY_DAY_CAP * factor - companyDayCount),
   );
 }
 
@@ -199,7 +200,7 @@ export function textFromModel(result: unknown): string {
   return "";
 }
 
-async function requireMember(env: Env, user: UserRow, companyId: string): Promise<{ role: Role; aiEnabled: boolean; name: string; language: "hu" | "en" }> {
+async function requireMember(env: Env, user: UserRow, companyId: string): Promise<{ role: Role; aiEnabled: boolean; aiSwitch: boolean; superCompany: boolean; factor: number; name: string; language: "hu" | "en" }> {
   const row = await env.DB.prepare(
     `SELECT m.role, c.ai_enabled, c.name, u.language
      FROM memberships m
@@ -210,16 +211,20 @@ async function requireMember(env: Env, user: UserRow, companyId: string): Promis
     .bind(user.id, companyId)
     .first<{ role: Role; ai_enabled: number; name: string; language: string }>();
   if (!row) fail(404, "not_found");
+  const plan = await companyPlan(env, companyId);
   return {
     role: row.role,
-    aiEnabled: row.ai_enabled === 1,
+    aiEnabled: row.ai_enabled === 1 && plan.superCompany,
+    aiSwitch: row.ai_enabled === 1,
+    superCompany: plan.superCompany,
+    factor: plan.ultra ? ULTRA_AI_FACTOR : 1,
     name: row.name,
     // The site is English-only now.
     language: "en",
   };
 }
 
-async function usageCounts(env: Env, companyId: string, userId: string, day: string) {
+async function usageCounts(env: Env, companyId: string, userId: string, day: string, factor = 1) {
   const userCompany = await env.DB.prepare(
     "SELECT COALESCE(SUM(message_count), 0) AS n FROM ai_usage WHERE user_id = ? AND company_id = ? AND day = ?",
   )
@@ -240,7 +245,7 @@ async function usageCounts(env: Env, companyId: string, userId: string, day: str
     userDay: Number(userDay?.n ?? 0),
     companyDay: Number(companyDay?.n ?? 0),
   };
-  return { ...counts, remaining: remainingToday(counts.userCompany, counts.userDay, counts.companyDay) };
+  return { ...counts, remaining: remainingToday(counts.userCompany, counts.userDay, counts.companyDay, factor) };
 }
 
 async function contextFor(env: Env, companyId: string, role: Role, companyName: string, includeMoney: boolean) {
@@ -333,11 +338,14 @@ async function complete(env: Env, content: string, messages: { role: string; con
 export async function getAi(request: Request, env: Env, companyId: string): Promise<Response> {
   const user = await requireUser(request, env);
   const member = await requireMember(env, user, companyId);
-  const usage = await usageCounts(env, companyId, user.id, usageDay());
+  const usage = await usageCounts(env, companyId, user.id, usageDay(), member.factor);
   return json(200, {
     enabled: member.aiEnabled,
+    ai_switch: member.aiSwitch,
+    super_company: member.superCompany,
+    upgrade_url: UPGRADE_URL,
     remaining_today: usage.remaining,
-    daily_cap: USER_COMPANY_CAP,
+    daily_cap: USER_COMPANY_CAP * member.factor,
     disclaimer: DISCLAIMER[member.language],
   });
 }
@@ -367,7 +375,7 @@ export async function postAiMessage(request: Request, env: Env, companyId: strin
   const limited = await rateLimit(env.DB, "ai_message", clientIp(request), user.id);
   if (!limited.ok) fail(429, "rate_limited", undefined, { "Retry-After": String(limited.retryAfter) });
   const day = usageDay();
-  const usage = await usageCounts(env, companyId, user.id, day);
+  const usage = await usageCounts(env, companyId, user.id, day, member.factor);
   if (usage.remaining <= 0) fail(429, "ai_cap_reached");
 
   const history = await env.DB.prepare(
@@ -396,7 +404,7 @@ export async function postAiMessage(request: Request, env: Env, companyId: strin
       fail(503, "ai_unavailable");
     }
   }
-  const again = await usageCounts(env, companyId, user.id, day);
+  const again = await usageCounts(env, companyId, user.id, day, member.factor);
   if (again.remaining <= 0) fail(429, "ai_cap_reached");
   const now = Date.now();
   const userMessageId = crypto.randomUUID();
@@ -413,7 +421,7 @@ export async function postAiMessage(request: Request, env: Env, companyId: strin
        ON CONFLICT(user_id, company_id, day) DO UPDATE SET message_count = message_count + 1`,
     ).bind(user.id, companyId, day),
   ]);
-  const after = await usageCounts(env, companyId, user.id, day);
+  const after = await usageCounts(env, companyId, user.id, day, member.factor);
   return json(201, {
     message: { id: assistantId, role: "assistant", content: reply, created_at: now + 1 },
     remaining_today: after.remaining,

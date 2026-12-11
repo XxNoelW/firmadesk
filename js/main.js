@@ -845,8 +845,15 @@
         );
       })
       .join("");
+    // The advisor is part of Super Company (bought by the owner on the EDUW Account page).
+    var needsPlan = info.super_company === false;
+    var planCard = needsPlan
+      ? '<section class="card card-pad"><h2 class="card-title">' + esc(t("planTitle")) + '</h2><p class="muted" style="margin-top:4px">' + esc(t(company.role === "owner" ? "planOwner" : "planMember")) + "</p>" +
+        (company.role === "owner" && info.upgrade_url ? '<p style="margin-top:12px"><a class="btn btn-ai" href="' + esc(info.upgrade_url) + '">' + icon("i-sparkles", "icon-sm") + " " + esc(t("planCta")) + "</a></p>" : "") + "</section>"
+      : "";
     var thread = info.enabled
       ? '<div class="chat" aria-live="polite">' + (messages || '<p class="muted">' + esc(t("advisorEmpty")) + "</p>") + "</div>"
+      : needsPlan ? planCard
       : '<div class="notice" role="status">' + icon("i-info") + "<span>" + esc(company.role === "owner" ? t("advisorOffOwner") : t("advisorOff")) + "</span></div>";
     var chips = (!can("view_money") ? ["chip.tasks", "chip.roles"] : ["chip.cash", "chip.tasks", "chip.roles"])
       .map(function (key) {
@@ -858,8 +865,8 @@
         '<p class="faint" style="font-size:var(--fd-text-xs)">' + esc(t(!can("view_money") ? "advisorHintWorker" : "advisorHint")) + "</p>" +
         (state.aiMessages.length ? '<button class="btn btn-ghost btn-sm" type="button" data-action="ai-clear">' + esc(t("advisorClear")) + "</button>" : "")
       : "";
-    var toggle = company.role === "owner"
-      ? '<section class="card card-pad"><div class="row" style="flex-wrap:nowrap"><div><h2 class="card-title">' + esc(t("advisorSetting")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin-top:4px">' + esc(t("advisorSettingHelp")) + '</p></div><label class="switch"><span class="sr-only">' + esc(t("advisorToggle")) + '</span><input type="checkbox" data-action="ai-toggle"' + (info.enabled ? " checked" : "") + '><span></span></label></div></section>'
+    var toggle = company.role === "owner" && !needsPlan
+      ? '<section class="card card-pad"><div class="row" style="flex-wrap:nowrap"><div><h2 class="card-title">' + esc(t("advisorSetting")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin-top:4px">' + esc(t("advisorSettingHelp")) + '</p></div><label class="switch"><span class="sr-only">' + esc(t("advisorToggle")) + '</span><input type="checkbox" data-action="ai-toggle"' + ((info.ai_switch != null ? info.ai_switch : info.enabled) ? " checked" : "") + '><span></span></label></div></section>'
       : "";
     return (
       '<div class="page-head"><div><div class="eyebrow">' + esc(t("advisor")) + ' · <span class="badge badge-ai plain">' + esc(t("advisorNew")) + "</span></div><h1>" + esc(t("advisorTitle")) + '</h1><p class="sub">' + esc(t("advisorLead", { name: company.name })) + "</p></div>" +

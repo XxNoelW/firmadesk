@@ -25,7 +25,7 @@ function makeEnv(reply: Reply, extra: Record<string, unknown> = {}, alive: strin
   const calls: unknown[] = [];
   const seen: [string, string][] = [];
   const DB = makeDb();
-  const ACCOUNTS = { exchange: async (b: unknown) => { calls.push(b); return reply; }, seen: async (id: string, site: string) => { seen.push([id, site]); }, exists: async (id: string) => alive.includes(id) };
+  const ACCOUNTS = { exchange: async (b: unknown) => { calls.push(b); return reply; }, seen: async (id: string, site: string) => { seen.push([id, site]); }, exists: async (id: string) => alive.includes(id), plan: async (id: string) => ({ tier: null, unlocks: id.startsWith("SUPER") ? ["firmadesk"] : [], ultra: id.endsWith("ULTRA") }) };
   return { env: { DB, ACCOUNTS, ...extra } as unknown as Env, calls, seen, DB };
 }
 async function call(env: Env, method: string, path: string, body?: unknown, token?: string) {
@@ -140,4 +140,22 @@ test("deleting an EDUW Account with nothing shared removes the user row complete
   await deleteByEduwId(a.env, "LONE");
   assert.equal(count(a.DB, "SELECT COUNT(*) n FROM users"), 0);
   assert.equal(count(a.DB, "SELECT COUNT(*) n FROM companies"), 0);
+});
+
+test("AI advisor needs Super Company on the owner's EDUW Account; Ultra gets more messages", async () => {
+  for (const [id, has, cap] of [["FREE", false, 15], ["SUPER1", true, 15], ["SUPER-ULTRA", true, 45]] as const) {
+    const a = makeEnv(acct(id, `${id.toLowerCase()}@example.com`), { JOIN_CODE_KEY: "ab".repeat(32) });
+    const token = await login(a.env);
+    const co = await call(a.env, "POST", "/api/companies", { name: "Plan Kft" }, token);
+    assert.equal(co.status, 201, JSON.stringify(co.data));
+    const cid = co.data.company.id;
+    const info = await call(a.env, "GET", `/api/companies/${cid}/ai`, undefined, token);
+    assert.equal(info.data.super_company, has);
+    assert.match(info.data.upgrade_url, /upgrade\?site=firmadesk/);
+    const on = await call(a.env, "PATCH", `/api/companies/${cid}`, { ai_enabled: true }, token);
+    assert.equal(on.status, has ? 200 : 403);
+    const after = await call(a.env, "GET", `/api/companies/${cid}/ai`, undefined, token);
+    assert.equal(after.data.enabled, has);
+    assert.equal(after.data.daily_cap, cap);
+  }
 });
