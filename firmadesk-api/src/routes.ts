@@ -1,4 +1,5 @@
 import { bearerToken, createSession, publicUser, requireUser, type Role, type UserRow } from "./auth.ts";
+import { companyWipeStatements, forgetUser } from "./account-delete.ts";
 import { sha256Hex } from "./bytes.ts";
 import { empty, fail, json, MEMBER_CAP, MEMBERSHIP_CAP, OWNED_CAP, readJson } from "./http.ts";
 import { allocateCode, decryptCode, hyphenate, joinKeyOrNull, normalizeJoinCode } from "./join-code.ts";
@@ -185,10 +186,17 @@ async function eduwLogin(request: Request, env: Env): Promise<Response> {
     const existing = await env.DB.prepare(`SELECT ${cols}, eduw_id FROM users WHERE email_normalized = ?`).bind(email).first<UserRow & { eduw_id: string | null }>();
     if (existing) {
       // Same verified email already has a FirmaDesk account: link it, keep its companies.
-      if (existing.eduw_id && existing.eduw_id !== account.id) fail(409, "eduw_failed");
-      await env.DB.prepare("UPDATE users SET eduw_id = ? WHERE id = ? AND eduw_id IS NULL").bind(account.id, existing.id).run();
-      user = existing;
-    } else {
+      // Linked to another EDUW Account: never hand it over while that account exists.
+      // If it was deleted, its leftovers are cleared and this person starts fresh.
+      if (existing.eduw_id && existing.eduw_id !== account.id) {
+        if (await env.ACCOUNTS.exists(existing.eduw_id)) fail(409, "eduw_failed");
+        await forgetUser(env, existing.id);
+      } else {
+        await env.DB.prepare("UPDATE users SET eduw_id = ? WHERE id = ? AND eduw_id IS NULL").bind(account.id, existing.id).run();
+        user = existing;
+      }
+    }
+    if (!user) {
       const now = Date.now();
       const raw = typeof account.name === "string" ? account.name : "";
       const displayName = parseDisplayName(raw.slice(0, 40)) ?? parseDisplayName(email.split("@")[0]!.slice(0, 40)) ?? "EDUW user";
@@ -463,29 +471,7 @@ async function deleteCompany(request: Request, env: Env, companyId: string): Pro
   if (body.confirm_name !== ctx.company.name) {
     fail(400, "invalid_field", "Type the company's exact name to confirm.");
   }
-  const tables = await env.DB.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_messages', 'ai_usage', 'chat_messages', 'member_roles', 'company_roles')",
-  ).all<{ name: string }>();
-  const names = new Set((tables.results ?? []).map((row) => row.name));
-  const statements: D1PreparedStatement[] = [];
-  if (names.has("ai_usage")) {
-    statements.push(env.DB.prepare("DELETE FROM ai_usage WHERE company_id = ?").bind(companyId));
-    statements.push(env.DB.prepare("DELETE FROM ai_usage WHERE company_id = ?").bind(`entries:${companyId}`));
-  }
-  if (names.has("ai_messages")) {
-    statements.push(env.DB.prepare("DELETE FROM ai_messages WHERE company_id = ?").bind(companyId));
-  }
-  for (const table of ["chat_messages", "member_roles", "company_roles"]) {
-    if (names.has(table)) statements.push(env.DB.prepare(`DELETE FROM ${table} WHERE company_id = ?`).bind(companyId));
-  }
-  statements.push(
-    env.DB.prepare("DELETE FROM transaction_audit WHERE company_id = ?").bind(companyId),
-    env.DB.prepare("DELETE FROM transactions WHERE company_id = ?").bind(companyId),
-    env.DB.prepare("DELETE FROM tasks WHERE company_id = ?").bind(companyId),
-    env.DB.prepare("DELETE FROM join_codes WHERE company_id = ?").bind(companyId),
-    env.DB.prepare("DELETE FROM memberships WHERE company_id = ?").bind(companyId),
-    env.DB.prepare("DELETE FROM companies WHERE id = ?").bind(companyId),
-  );
+  const statements = await companyWipeStatements(env.DB, companyId);
   await env.DB.batch(statements);
   return empty();
 }

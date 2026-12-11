@@ -19,6 +19,7 @@ interface Env {
       account?: { id: string; email: string; email_verified: boolean; name: string };
     }>;
     seen(accountId: string, site: string): Promise<void>;
+    exists(accountId: string): Promise<boolean>;
   };
   /** Test-only: "on" keeps the old email/password sign-up for the local test suite. Never set in production. */
   TEST_PASSWORD_AUTH?: string;
