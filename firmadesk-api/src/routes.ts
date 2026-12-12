@@ -1,3 +1,4 @@
+import { apiKeyGate, createApiKey, deleteApiKey, listApiKeys } from "./api-keys.ts";
 import { bearerToken, createSession, publicUser, requireUser, type Role, type UserRow } from "./auth.ts";
 import { companyWipeStatements, forgetUser } from "./account-delete.ts";
 import { companyPlan } from "./plan.ts";
@@ -686,6 +687,7 @@ async function deleteMember(request: Request, env: Env, companyId: string, targe
     env.DB.batch([
       env.DB.prepare("DELETE FROM member_roles WHERE company_id = ? AND user_id = ?").bind(companyId, targetId),
       env.DB.prepare("DELETE FROM memberships WHERE company_id = ? AND user_id = ?").bind(companyId, targetId),
+      env.DB.prepare("DELETE FROM api_keys WHERE company_id = ? AND user_id = ?").bind(companyId, targetId),
     ]);
   if (target.user_id === user.id) {
     if (target.role === "owner") fail(409, "owner_must_transfer");
@@ -783,6 +785,9 @@ const routes: Route[] = [
     re: /^\/api\/companies\/([^/]+)\/members\/([^/]+)$/,
     handler: (req, env, m) => deleteMember(req, env, m[1]!, m[2]!),
   },
+  { method: "GET", re: /^\/api\/companies\/([^/]+)\/api-keys$/, handler: (req, env, m) => listApiKeys(req, env, m[1]!) },
+  { method: "POST", re: /^\/api\/companies\/([^/]+)\/api-keys$/, handler: (req, env, m) => createApiKey(req, env, m[1]!) },
+  { method: "DELETE", re: /^\/api\/companies\/([^/]+)\/api-keys\/([^/]+)$/, handler: (req, env, m) => deleteApiKey(req, env, m[1]!, m[2]!) },
 ];
 
 export async function handle(request: Request, env: Env, path: string): Promise<Response> {
@@ -792,5 +797,6 @@ export async function handle(request: Request, env: Env, path: string): Promise<
   if (!found) fail(405, "method_not_allowed");
   const groups = path.match(found.re);
   if (!groups) fail(404, "not_found");
+  await apiKeyGate(request, env, path);
   return found.handler(request, env, groups);
 }

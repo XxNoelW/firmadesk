@@ -1,5 +1,6 @@
 import { base64url, sha256Hex } from "./bytes.ts";
 import { fail, SESSION_MS } from "./http.ts";
+import { userForKey } from "./api-keys.ts";
 
 const BEARER = /^Bearer\s+([A-Za-z0-9_-]{20,200})$/;
 
@@ -48,6 +49,16 @@ export async function createSession(db: D1Database, userId: string, now = Date.n
 export async function requireUser(request: Request, env: Env): Promise<UserRow> {
   const token = bearerToken(request);
   if (!token) fail(401, "unauthorized");
+  // API keys for agents ("fdk_…"): which routes they may reach is checked in apiKeyGate.
+  if (token.startsWith("fdk_")) {
+    const userId = await userForKey(env, token);
+    if (!userId) fail(401, "unauthorized");
+    const keyUser = await env.DB.prepare(
+      "SELECT id, email, email_normalized, password_hash, password_salt, display_name, language, created_at FROM users WHERE id = ?",
+    ).bind(userId).first<UserRow>();
+    if (!keyUser) fail(401, "unauthorized");
+    return keyUser;
+  }
   const tokenHash = await sha256Hex(token);
   const session = await env.DB.prepare("SELECT id, user_id, expires_at FROM sessions WHERE token_hash = ?")
     .bind(tokenHash)

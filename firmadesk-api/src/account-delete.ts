@@ -10,7 +10,7 @@
 /** Every statement that removes one company and all its data. */
 export async function companyWipeStatements(db: D1Database, companyId: string): Promise<D1PreparedStatement[]> {
   const tables = await db.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_messages', 'ai_usage', 'chat_messages', 'member_roles', 'company_roles')",
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_messages', 'ai_usage', 'chat_messages', 'member_roles', 'company_roles', 'api_keys')",
   ).all<{ name: string }>();
   const names = new Set((tables.results ?? []).map((row) => row.name));
   const statements: D1PreparedStatement[] = [];
@@ -21,7 +21,7 @@ export async function companyWipeStatements(db: D1Database, companyId: string): 
   if (names.has("ai_messages")) {
     statements.push(db.prepare("DELETE FROM ai_messages WHERE company_id = ?").bind(companyId));
   }
-  for (const table of ["chat_messages", "member_roles", "company_roles"]) {
+  for (const table of ["chat_messages", "member_roles", "company_roles", "api_keys"]) {
     if (names.has(table)) statements.push(db.prepare(`DELETE FROM ${table} WHERE company_id = ?`).bind(companyId));
   }
   statements.push(
@@ -60,6 +60,7 @@ export async function forgetUser(env: Env, userId: string): Promise<{ companiesD
   const gone = `deleted-${userId}@deleted.invalid`;
   await db.batch([
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM api_keys WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM memberships WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM member_roles WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM ai_messages WHERE user_id = ?").bind(userId),

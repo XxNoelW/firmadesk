@@ -252,6 +252,13 @@
           state.members = members.members || [];
           state.joinCode = null;
           await loadRoles(route.id);
+          state.apiKeys = null;
+          state.newApiKey = null;
+          try {
+            state.apiKeys = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/api-keys");
+          } catch (keyErr) {
+            state.apiKeys = null; // the card just stays hidden
+          }
           if (can("invite_people")) {
             state.joinCode = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(route.id) + "/join-code");
           }
@@ -1532,8 +1539,30 @@
       (isOwner ? '<div class="page-actions"><button class="btn btn-secondary" type="button" data-action="open-rename">' + icon("i-pencil") + " " + esc(t("editName")) + "</button></div>" : "") +
       "</div><div class=\"stack-lg\">" + codeBlock +
       '<section aria-labelledby="h-mem"><div class="card-head"><h2 class="card-title" id="h-mem">' + esc(t("membersTitle")) + '</h2><span class="faint" style="font-size:var(--fd-text-sm)">' + esc(t("cap", { n: company.member_count })) + "</span></div>" +
-      desktop + mobile + "</section><div class=\"grid-2 even\">" + transfer + leave + "</div>" + danger + "</div>" + memberRolesModal()
+      desktop + mobile + "</section>" + apiKeysCard() + "<div class=\"grid-2 even\">" + transfer + leave + "</div>" + danger + "</div>" + memberRolesModal()
     );
+  }
+
+  // API keys for AI agents (EDUW members). A key acts as you, only in this company,
+  // only for everyday work. The key itself is shown once, right after it is made.
+  function apiKeysCard() {
+    var info = state.apiKeys;
+    if (!info) return "";
+    var head = '<section class="card card-pad" aria-labelledby="h-keys"><h2 class="card-title" id="h-keys">' + esc(t("keysTitle")) + '</h2><p class="muted" style="font-size:var(--fd-text-sm);margin:6px 0 14px">' + esc(t("keysLead")) + "</p>";
+    if (!info.member) {
+      return head + '<p style="margin-bottom:12px">' + esc(t("keysLocked")) + '</p><a class="btn btn-ai" href="' + esc(info.upgrade_url) + '">' + esc(t("keysCta")) + "</a></section>";
+    }
+    var fresh = state.newApiKey
+      ? '<div class="notice" role="status" style="margin-bottom:14px;display:grid;gap:8px"><strong>' + esc(t("keysNewTitle")) + '</strong><span class="muted" style="font-size:var(--fd-text-sm)">' + esc(t("keysNewBody")) + '</span><code style="word-break:break-all;font-size:var(--fd-text-sm)">' + esc(state.newApiKey) + '</code><div><button class="btn btn-secondary btn-sm" type="button" data-action="copy" data-code="' + esc(state.newApiKey) + '"><span data-copy-label>' + esc(t("keysCopy")) + "</span></button></div></div>"
+      : "";
+    var rows = (info.keys || []).map(function (key) {
+      var used = key.last_used_at ? t("keysUsed", { when: formatWhen(key.last_used_at) }) : t("keysNeverUsed");
+      var who = key.mine ? "" : " · " + (key.owner_name || "");
+      return '<div class="row" style="padding:10px 0;border-top:1px solid var(--fd-border);flex-wrap:nowrap"><div style="min-width:0"><strong>' + esc(key.name) + '</strong><div class="faint" style="font-size:var(--fd-text-xs)"><code>' + esc(key.preview) + "</code>" + esc(who) + " · " + esc(used) + '</div></div><button class="btn btn-ghost btn-sm" type="button" data-action="del-key" data-id="' + esc(key.id) + '" data-name="' + esc(key.name) + '">' + esc(t("keysDelete")) + "</button></div>";
+    }).join("");
+    var form = '<form data-form="api-key" class="row" style="gap:8px;flex-wrap:nowrap;margin-bottom:10px"><label class="sr-only" for="key-name">' + esc(t("keysName")) + '</label><input class="input" id="key-name" maxlength="60" required placeholder="' + esc(t("keysNamePh")) + '"><button class="btn btn-primary" type="submit">' + esc(t("keysCreate")) + "</button></form>";
+    var how = '<details style="margin-top:12px"><summary class="muted" style="cursor:pointer">' + esc(t("keysHow")) + '</summary><p class="muted" style="font-size:var(--fd-text-sm);margin:8px 0">' + esc(t("keysHowBody")) + '</p><pre style="white-space:pre-wrap;word-break:break-all;font-size:var(--fd-text-xs);background:var(--fd-sunken, rgba(0,0,0,.04));padding:10px;border-radius:8px">curl https://firmadesk-api.knoel99-morcik.workers.dev/api/companies/' + esc(state.company.id) + '/tasks \\\n  -H "Authorization: Bearer fdk_…"</pre></details>';
+    return head + fresh + form + (rows || '<p class="muted" style="font-size:var(--fd-text-sm)">' + esc(t("keysNone")) + "</p>") + how + "</section>";
   }
 
   function renderSettings() {
@@ -1641,6 +1670,11 @@
           code: code,
         };
         state.flash = "";
+        render();
+      } else if (kind === "api-key") {
+        var madeKey = await FirmaDeskApi.post("/api/companies/" + encodeURIComponent(state.company.id) + "/api-keys", { name: document.getElementById("key-name").value });
+        state.apiKeys = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(state.company.id) + "/api-keys");
+        state.newApiKey = madeKey.key;
         render();
       } else if (kind === "rename") {
         await FirmaDeskApi.patch("/api/companies/" + encodeURIComponent(state.company.id), { name: data.get("name") || document.getElementById("rename-name").value });
@@ -1862,6 +1896,17 @@
     else if (action === "copy") await copyCode(actionEl.getAttribute("data-code"), actionEl);
     else if (action === "logout") await logout();
     else if (action === "open-rename") openDialog("rename-modal");
+    else if (action === "del-key") {
+      if (!window.confirm(t("keysDelAsk", { name: actionEl.getAttribute("data-name") }))) return;
+      try {
+        await FirmaDeskApi.del("/api/companies/" + encodeURIComponent(state.company.id) + "/api-keys/" + encodeURIComponent(actionEl.getAttribute("data-id")));
+        state.apiKeys = await FirmaDeskApi.get("/api/companies/" + encodeURIComponent(state.company.id) + "/api-keys");
+        state.newApiKey = null;
+        render();
+      } catch (err) {
+        showError(errText(err));
+      }
+    }
     else if (action === "open-delete") openDialog("delete-modal");
     else if (action === "open-rotate") openDialog("rotate-modal");
     else if (action === "open-transfer") {
