@@ -2,7 +2,7 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "firmadesk-api",
 	"account_id": "46f626d52e6a1fa511c2cfa40cc2b602",
-	"main": "src/index.ts",
+	"main": "src/entry.ts",
 	"compatibility_date": "2026-11-07",
 	"compatibility_flags": [
 		"nodejs_compat"

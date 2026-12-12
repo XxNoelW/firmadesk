@@ -1,4 +1,5 @@
 import { requireUser, type Role } from "./auth.ts";
+import { companyPlan } from "./plan.ts";
 import { memberAccess } from "./permissions.ts";
 import { CATEGORIES, type Category, type TxType } from "./analytics.ts";
 import { MODEL_ID, textFromModel, usageDay } from "./advisor.ts";
@@ -279,7 +280,9 @@ async function requireMoneyMember(env: Env, userId: string, companyId: string) {
   const access = await memberAccess(env, companyId, userId);
   if (!access || !access.permissions.has("edit_money")) fail(403, "forbidden");
   // The site is English-only now.
-  return { aiEnabled: row.ai_enabled === 1, language: "en" as "hu" | "en" };
+  // AI reading of entries is a Super Company feature; without it the simple rules still work.
+  const plan = row.ai_enabled === 1 ? await companyPlan(env, companyId) : { superCompany: false };
+  return { aiEnabled: row.ai_enabled === 1 && plan.superCompany, language: "en" as "hu" | "en" };
 }
 
 export async function postAiEntries(request: Request, env: Env, companyId: string): Promise<Response> {
